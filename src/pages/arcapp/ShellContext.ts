@@ -1,6 +1,7 @@
 import type { ScheduleRow, ScheduleState, Team, TeamMember, Todo, TaskStatus } from './types'
 import type { CxAlloyLinkBase, DefaultAssignee, TaskInput, MilestoneStatusStyles } from '../../lib/api'
 import type { OpenItemsData } from './components/OpenItemsTodoPanel'
+import type { ProjectKey } from '../../lib/project'
 
 /**
  * Passed down via react-router's <Outlet context={...}> from AppShell to whichever page is
@@ -18,6 +19,8 @@ export type ShellContext = {
   tasksError: string
   onSaveTask: (input: TaskInput) => Promise<void>
   onDeleteTask: (id: string) => Promise<void>
+  /** Refetches the To-Do list, e.g. after a Google Tasks sync pulled in completions (ARC-322). */
+  onReloadTasks: () => void
 
   teams: Team[]
   teamsLoading: boolean
@@ -123,6 +126,7 @@ export type ShellContext = {
   showTamperSeals: boolean
   showRtft: boolean
   showEquipmentTracker: boolean
+  showPreArc: boolean
   settingsLoading: boolean
   onSaveSetting: (key: string, value: string) => Promise<void>
   onSaveDefaultAssignee: (prefix: string, result: DefaultAssignee) => Promise<void>
@@ -132,4 +136,8 @@ export type ShellContext = {
    * so the Dashboard's "Your To-Dos" widget and the To-Do page's "My Tasks" tab read from the same
    * already-warm data instead of each triggering their own fetch. */
   openItems: OpenItemsData
+
+  /** Projects the signed-in person may open (null = every project). Used by the in-app project
+   * picker (Switch project, /projects). */
+  allowedProjects: ProjectKey[] | null
 }

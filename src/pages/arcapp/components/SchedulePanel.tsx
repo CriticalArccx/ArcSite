@@ -1,7 +1,9 @@
-import { ChevronLeft, ChevronRight, RefreshCw, Maximize2 } from 'lucide-react'
+import { useRef } from 'react'
 import type { ScheduleRow, ScheduleState } from '../types'
 import { fmtDateLong, localIsoDate } from '../utils'
 import ScheduleTable from './ScheduleTable'
+import { Card, Icon } from '../../../arclab/ui'
+import './workViews.css'
 
 type SchedulePanelProps = {
   state: ScheduleState
@@ -23,98 +25,104 @@ type SchedulePanelProps = {
   onRetry: () => void
 }
 
+/** Live / Syncing / Offline pill for the LaunchPad connection. */
 export function ConnPill({ state }: { state: ScheduleState }) {
-  if (state === 'loading') {
-    return (
-      <span className="conn-pill loading">
-        <span className="led" /> Syncing
-      </span>
-    )
-  }
-  if (state === 'ready') {
-    return (
-      <span className="conn-pill ready">
-        <span className="led" /> Live
-      </span>
-    )
-  }
+  const label = state === 'loading' ? 'Syncing' : state === 'ready' ? 'Live' : 'Offline'
   return (
-    <span className="conn-pill error">
-      <span className="led red" /> Offline
+    <span className={'ws-conn ' + state} role="status">
+      <i aria-hidden="true" /> {label}
     </span>
   )
 }
 
 export function syncNote(state: ScheduleState, sourceLabel: string, lastSync: string | null) {
-  if (state === 'loading') return <>Source: <b style={{ color: 'var(--text-muted)' }}>{sourceLabel}</b> · syncing…</>
+  if (state === 'loading') return <>Source: <b>{sourceLabel}</b> · syncing…</>
   if (state === 'ready')
     return (
       <>
-        Source: <b style={{ color: 'var(--text-muted)' }}>{sourceLabel}</b> · last synced {lastSync}
+        Source: <b>{sourceLabel}</b> · last synced {lastSync}
       </>
     )
-  return <>Source: <b style={{ color: 'var(--text-muted)' }}>{sourceLabel}</b> · connection failed</>
+  return <>Source: <b>{sourceLabel}</b> · connection failed</>
+}
+
+/** Previous / date / next day navigation used on the Activities band and the Dashboard card. */
+export function DayNav({
+  selectedDate,
+  onPrevDay,
+  onNextDay,
+  onToday,
+  onPickDate,
+}: Pick<SchedulePanelProps, 'selectedDate' | 'onPrevDay' | 'onNextDay' | 'onToday' | 'onPickDate'>) {
+  const isToday = selectedDate === localIsoDate()
+  const dateRef = useRef<HTMLInputElement>(null)
+  return (
+    <div className="row" style={{ flexWrap: 'nowrap' }}>
+      <button type="button" className="icon-btn" aria-label="Previous day" title="Previous day" onClick={onPrevDay}>
+        <Icon name="chevronLeft" />
+      </button>
+      <span style={{ position: 'relative', display: 'inline-flex' }}>
+        <button
+          type="button"
+          className="seg-btn"
+          style={{ fontWeight: 600, fontSize: 14, minWidth: 150, justifyContent: 'center', minHeight: 40, color: 'inherit' }}
+          title="Pick a date"
+          onClick={() => {
+            const el = dateRef.current
+            if (!el) return
+            try {
+              el.showPicker()
+            } catch {
+              el.focus()
+            }
+          }}
+        >
+          {fmtDateLong(selectedDate)}
+        </button>
+        <input
+          ref={dateRef}
+          type="date"
+          aria-label="Pick a date"
+          tabIndex={-1}
+          value={selectedDate}
+          onChange={(e) => e.target.value && onPickDate(e.target.value)}
+          style={{ position: 'absolute', left: 0, bottom: 0, width: '100%', height: 1, opacity: 0, pointerEvents: 'none', border: 0, padding: 0 }}
+        />
+      </span>
+      <button type="button" className="icon-btn" aria-label="Next day" title="Next day" onClick={onNextDay}>
+        <Icon name="chevronRight" />
+      </button>
+      {!isToday && (
+        <button type="button" className="mini-btn" onClick={onToday}>
+          Today
+        </button>
+      )}
+    </div>
+  )
 }
 
 export default function SchedulePanel(props: SchedulePanelProps) {
-  const {
-    state, rows, selectedDate, sourceLabel, lastSync, refreshing,
-    onPrevDay, onNextDay, onToday, onPickDate, onRefresh, onExpand,
-  } = props
-
-  const count = state === 'ready' ? `${rows.length} row${rows.length === 1 ? '' : 's'}` : '— rows'
-
+  const { state, rows, sourceLabel, lastSync, refreshing, onRefresh, onExpand } = props
   return (
-    <section className="panel" id="schedule">
-      <div className="panel-header">
-        <div className="panel-header-left">
-          <h2 className="panel-title">Scheduled Activities</h2>
-          <span className="panel-count">{count}</span>
-          <ConnPill state={state} />
+    <Card>
+      <div className="stack" style={{ padding: 4 }}>
+        <div className="between">
+          <div className="row">
+            <h2 className="h2">Activities</h2>
+            <span className="cnt-chip">{state === 'ready' ? rows.length : '—'}</span>
+            <ConnPill state={state} />
+          </div>
+          <div className="row">
+            <DayNav {...props} />
+            <button type="button" className={'icon-btn' + (refreshing ? ' ws-spin' : '')} title="Refresh" aria-label="Refresh activities" onClick={onRefresh}>
+              <Icon name="refresh" />
+            </button>
+            <button type="button" className="icon-btn" title="Open Activities" aria-label="Open Activities" onClick={onExpand}>
+              <Icon name="external" size={18} />
+            </button>
+          </div>
         </div>
-        <div className="panel-header-right">
-          <button
-            className={refreshing ? 'icon-btn spin' : 'icon-btn'}
-            title="Refresh"
-            onClick={onRefresh}
-            aria-label="Refresh scheduled activities"
-          >
-            <RefreshCw />
-          </button>
-          <button className="icon-btn" title="Expand" onClick={onExpand} aria-label="Expand scheduled activities">
-            <Maximize2 />
-          </button>
-        </div>
-      </div>
-
-      <div className="day-nav">
-        <button className="icon-btn" title="Previous day" onClick={onPrevDay} aria-label="Previous day">
-          <ChevronLeft />
-        </button>
-        <div className="day-nav-center">
-          <div className="day-nav-label">{fmtDateLong(selectedDate)}</div>
-          <button
-            className="day-today-btn"
-            onClick={onToday}
-            style={{ visibility: selectedDate === localIsoDate() ? 'hidden' : 'visible' }}
-          >
-            Today
-          </button>
-        </div>
-        <button className="icon-btn" title="Next day" onClick={onNextDay} aria-label="Next day">
-          <ChevronRight />
-        </button>
-        <input
-          type="date"
-          className="day-picker"
-          value={selectedDate}
-          onChange={(e) => e.target.value && onPickDate(e.target.value)}
-        />
-      </div>
-
-      <div className="sync-note">{syncNote(state, sourceLabel, lastSync)}</div>
-
-      <div className="panel-body no-pad">
+        <span className="muted">{syncNote(state, sourceLabel, lastSync)}</span>
         <ScheduleTable
           state={props.state}
           rows={props.rows}
@@ -127,6 +135,6 @@ export default function SchedulePanel(props: SchedulePanelProps) {
           onRetry={props.onRetry}
         />
       </div>
-    </section>
+    </Card>
   )
 }

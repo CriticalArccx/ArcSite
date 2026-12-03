@@ -271,3 +271,57 @@ export function useMilestonesWithProgress(
     reload,
   }
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Display helpers for the ArcLab redesign (Deliverables screen)
+ * ------------------------------------------------------------------------------------------- */
+
+export const MILESTONE_MODULE_LABEL = MODULE_LABEL
+
+/** Deliverable status bucket → the design system's StatusBadge status, as the design maps them. */
+export const MILESTONE_BADGE: Record<Milestone['status'], 'success' | 'inProgress' | 'partial' | 'failure'> = {
+  complete: 'success',
+  go: 'inProgress',
+  caution: 'partial',
+  hold: 'failure',
+}
+
+/** "COMPLETE" → "Complete"; labels someone typed in mixed case are left alone. */
+export function niceStatusLabel(label: string): string {
+  const t = label.trim()
+  if (!t) return t
+  return t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t
+}
+
+function shortList(items: string[], noun: string): string {
+  if (items.length === 0) return `no ${noun} picked yet`
+  if (items.length <= 3) return items.join(', ')
+  return `${items.slice(0, 2).join(', ')} +${items.length - 2} more`
+}
+
+/** The three lines the design shows per criterion: module, scope and what counts as done. */
+export function criterionParts(c: MilestoneCriterion): { module: string; scope: string; done: string } {
+  if (c.module === 'neta') {
+    return {
+      module: MODULE_LABEL.neta,
+      scope: `${c.tab} · ${c.zones.length === 0 ? 'All zones' : shortList(c.zones, 'zones')}`,
+      done: NETA_FLAG_LABELS[c.flag],
+    }
+  }
+  const scope = c.scope.by === 'areas' ? `Area · ${shortList(c.scope.areas, 'areas')}` : `Assets · ${shortList(c.scope.assets, 'assets')}`
+  if (c.module === 'jointpack') return { module: MODULE_LABEL.jointpack, scope, done: 'Top, side and bottom photographed' }
+  const pri = c.module === 'issues' && c.priorities.length > 0 ? ` · ${c.priorities.join('/')}` : ''
+  return {
+    module: MODULE_LABEL[c.module],
+    scope: scope + pri,
+    done: c.targetStatuses.length === 0 ? 'No target status picked yet' : c.targetStatuses.join(', '),
+  }
+}
+
+/** A fresh criterion for the given module, with nothing picked yet. */
+export function blankCriterion(module: MilestoneCriterion['module']): MilestoneCriterion {
+  if (module === 'neta') return { module: 'neta', tab: 'Submissions', zones: [], flag: 'submittedToGoogle' }
+  if (module === 'jointpack') return { module, scope: { by: 'assets', assets: [] } }
+  if (module === 'issues') return { module, scope: { by: 'assets', assets: [] }, targetStatuses: [], priorities: [] }
+  return { module, scope: { by: 'assets', assets: [] }, targetStatuses: [] }
+}

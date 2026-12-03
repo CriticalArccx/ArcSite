@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { Save } from 'lucide-react'
 import type { StatusThresholds } from '../milestones'
 
 type Props = {
@@ -16,7 +15,7 @@ type Props = {
  */
 export default function MilestoneStatusThresholdsManager({ value, canEdit, loading, onSave }: Props) {
   const [draft, setDraft] = useState<StatusThresholds>(value)
-  const [msg, setMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'q-hint' })
+  const [msg, setMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'muted' })
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -29,12 +28,12 @@ export default function MilestoneStatusThresholdsManager({ value, canEdit, loadi
   async function save() {
     if (disabled) return
     setBusy(true)
-    setMsg({ text: 'Saving…', cls: 'q-hint' })
+    setMsg({ text: 'Saving…', cls: 'muted' })
     try {
       await onSave(draft)
-      setMsg({ text: 'Saved app-wide.', cls: 'q-hint ok' })
+      setMsg({ text: 'Saved app-wide.', cls: 'ws-ok' })
     } catch (err) {
-      setMsg({ text: 'Failed: ' + (err instanceof Error ? err.message : String(err)), cls: 'q-hint err' })
+      setMsg({ text: 'Failed: ' + (err instanceof Error ? err.message : String(err)), cls: 'ws-err' })
     } finally {
       setBusy(false)
     }
@@ -42,9 +41,11 @@ export default function MilestoneStatusThresholdsManager({ value, canEdit, loadi
 
   function field(key: keyof StatusThresholds, label: string) {
     return (
-      <div className="form-field" style={{ marginBottom: 0 }}>
-        <label>{label}</label>
+      <div className="field">
+        <label htmlFor={`ms-th-${key}`}>{label}</label>
         <input
+          id={`ms-th-${key}`}
+          className="input"
           type="number"
           min={0}
           max={100}
@@ -57,29 +58,23 @@ export default function MilestoneStatusThresholdsManager({ value, canEdit, loadi
   }
 
   return (
-    <div style={{ marginTop: 26, maxWidth: 640 }}>
-      <p className="wf-subtitle">Deliverable Status Thresholds</p>
-      <div className="q-hint" style={{ marginTop: 0, marginBottom: 10 }}>
-        A deliverable's computed % maps to a status: Complete at or above the first value, else Go at
-        or above the second, else Caution at or above the third, else Hold. Keep them in descending
-        order (Complete ≥ Go ≥ Caution) or the result gets hard to predict.
-      </div>
-      <div className="seal-row3" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+    <div className="stack-s" style={{ maxWidth: 640 }}>
+      <h3 className="h3">Status thresholds</h3>
+      <span className="muted">
+        A deliverable’s % maps to a status: Complete at or above the first value, else Go at or above the second, else Caution at or above the third, else Hold.
+        Keep them in descending order (Complete ≥ Go ≥ Caution).
+      </span>
+      <div className="as-grid3">
         {field('complete', 'Complete ≥ %')}
         {field('go', 'Go ≥ %')}
         {field('caution', 'Caution ≥ %')}
       </div>
-      <button
-        className="seal-submit-btn"
-        type="button"
-        style={{ maxWidth: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12 }}
-        disabled={disabled || !dirty}
-        onClick={save}
-      >
-        <Save style={{ width: 15, height: 15 }} />
-        Save
-      </button>
-      <div className={msg.cls}>{msg.text || (!canEdit ? 'Only admins can change settings.' : '')}</div>
+      <div className="row">
+        <button className="btn btn-primary" type="button" disabled={disabled || !dirty} onClick={save}>
+          Save thresholds
+        </button>
+        <span className={msg.cls}>{msg.text || (!canEdit ? 'Only admins can change settings.' : '')}</span>
+      </div>
     </div>
   )
 }

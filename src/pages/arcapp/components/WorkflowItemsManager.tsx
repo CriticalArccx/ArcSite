@@ -1,38 +1,43 @@
 import { useState } from 'react'
-import { Plus, Pencil, Trash2 } from 'lucide-react'
 import { useSaveWorkflowItem, useDeleteWorkflowItem, slugifyItemKey } from '../../../lib/api'
 import type { WorkflowItem } from '../workflowItems'
+import { Card, EmptyState, Field, Icon, Modal, Notice, Switch } from '../../../arclab/ui'
 
 type Workflow = { id: string; activities: string[]; items: string[] }
 
+/**
+ * Item keys that have an on-site form today — the cases ActivityDrawer.tsx's renderItem handles.
+ * Any other catalog item shows as "Not built yet" (the drawer shows a placeholder for it). Add a
+ * key here when its form is built.
+ */
+const BUILT_ITEM_KEYS = new Set(['late_time_personnel', 'tamper_seal', 'joint_pack_photos', 'rtft', 'cmms_data_collection'])
+
 type Props = {
-  /** Full catalog (including disabled items), any order — this component sorts alphabetically. */
+  /** Full catalog (including disabled items), any order — sorted alphabetically here. */
   items: WorkflowItem[]
-  /** Used only to block deleting an item still referenced by a workflow. */
+  /** Used to show usage and block deleting an item a workflow still uses. */
   workflows: Workflow[]
   canEdit: boolean
-  /** Re-fetch the catalog in the parent after a mutation here. */
+  /** Re-fetch the catalog in the parent after a change. */
   onChanged: () => void
 }
 
 type FormState = { key: string; label: string; description: string; enabled: boolean }
 const EMPTY_FORM: FormState = { key: '', label: '', description: '', enabled: true }
 
+/** Settings → Workflows → "Workflow items": the catalog workflows draw from, with Built / Not built yet. */
 export default function WorkflowItemsManager({ items, workflows, canEdit, onChanged }: Props) {
   const saveFn = useSaveWorkflowItem()
   const deleteFn = useDeleteWorkflowItem()
 
   const [formOpen, setFormOpen] = useState(false)
-  const [editingKey, setEditingKey] = useState<string | null>(null) // null = adding a new item
+  const [editingKey, setEditingKey] = useState<string | null>(null) // null = adding
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
-  const [keyTouched, setKeyTouched] = useState(false) // stop auto-slugging the key once hand-edited
+  const [keyTouched, setKeyTouched] = useState(false)
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [deleteKey, setDeleteKey] = useState<string | null>(null)
-  const [busyKey, setBusyKey] = useState<string | null>(null) // enable/disable toggle in flight
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
-  // Alphabetical — order isn't curated here anymore. Each workflow sets its own item order
-  // when it's built (the "Order shown on-site" drag list), so there's nothing to sort by here.
   const sorted = [...items].sort((a, b) => a.label.localeCompare(b.label))
   const usageCount = (key: string) => workflows.filter((w) => w.items.includes(key)).length
 
@@ -41,12 +46,14 @@ export default function WorkflowItemsManager({ items, workflows, canEdit, onChan
     setForm(EMPTY_FORM)
     setKeyTouched(false)
     setFormError('')
+    setConfirmDelete(false)
     setFormOpen(true)
   }
   function openEdit(it: WorkflowItem) {
     setEditingKey(it.key)
     setForm({ key: it.key, label: it.label, description: it.description, enabled: it.enabled })
     setFormError('')
+    setConfirmDelete(false)
     setFormOpen(true)
   }
   function closeForm() {
@@ -56,11 +63,7 @@ export default function WorkflowItemsManager({ items, workflows, canEdit, onChan
   }
 
   function onLabelChange(label: string) {
-    setForm((f) => ({ ...f, label, key: keyTouched ? f.key : slugifyItemKey(label) }))
-  }
-  function onKeyChange(key: string) {
-    setKeyTouched(true)
-    setForm((f) => ({ ...f, key: key.toLowerCase() }))
+    setForm((f) => ({ ...f, label, key: keyTouched || editingKey ? f.key : slugifyItemKey(label) }))
   }
 
   async function save() {
@@ -78,8 +81,7 @@ export default function WorkflowItemsManager({ items, workflows, canEdit, onChan
       setFormError(`"${key}" is already in use.`)
       return
     }
-    // sort_order is just a stable insertion order now (nothing here lets an admin edit it) — new
-    // items go after everything that exists so far.
+    // sort_order is a stable insertion order; new items go after everything so far.
     const sortOrder = editingKey
       ? (items.find((i) => i.key === editingKey)?.sortOrder ?? 0)
       : items.length
@@ -99,149 +101,143 @@ export default function WorkflowItemsManager({ items, workflows, canEdit, onChan
     }
   }
 
-  async function confirmDelete(key: string) {
+  async function remove(key: string) {
     setSaving(true)
+    setFormError('')
     try {
       await deleteFn.trigger({ key }).result
       onChanged()
-      setDeleteKey(null)
-    } catch {
-      /* keep confirm open; nothing else to surface here */
+      closeForm()
+    } catch (err) {
+      setFormError('Failed to delete: ' + (err instanceof Error ? err.message : String(err)))
     } finally {
       setSaving(false)
     }
   }
 
-  async function toggleEnabled(it: WorkflowItem) {
-    setBusyKey(it.key)
-    try {
-      await saveFn.trigger({ key: it.key, label: it.label, description: it.description, enabled: !it.enabled, sortOrder: it.sortOrder }).result
-      onChanged()
-    } finally {
-      setBusyKey(null)
-    }
-  }
+  const editingUses = editingKey ? usageCount(editingKey) : 0
 
   return (
-    <div style={{ marginTop: 26 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 6, flexWrap: 'wrap' }}>
+    <Card style={{ display: 'block' }}>
+      <div className="stack-s" style={{ padding: 4 }}>
+        <div className="between">
+          <h2 className="h2">Workflow items</h2>
+          {canEdit && (
+            <button type="button" className="btn btn-outline" onClick={openNew}>
+              <Icon name="plus" size={16} />
+              New item
+            </button>
+          )}
+        </div>
+        <span className="muted">The list workflows can draw from. Each workflow sets its own order.</span>
         <div>
-          <p className="wf-subtitle">Workflow Items</p>
-          <div className="q-hint" style={{ marginTop: 0 }}>
-            The on-site modules a workflow can include. Add, rename, or retire them here — each workflow
-            sets its own item order when it&apos;s built.
-          </div>
-        </div>
-        {canEdit && !formOpen && (
-          <button className="seal-add-btn" style={{ width: 'auto', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }} onClick={openNew}>
-            <Plus style={{ width: 14, height: 14 }} /> New Item
-          </button>
-        )}
-      </div>
-
-      {!canEdit && <div className="q-hint">Only authorized editors can manage workflow items.</div>}
-
-      {formOpen && canEdit && (
-        <div className="wf-form">
-          <div className="seal-row3" style={{ gridTemplateColumns: '1fr 1fr' }}>
-            <div className="form-field">
-              <label>Label</label>
-              <input type="text" value={form.label} placeholder="e.g. Equipment Photos" onChange={(e) => onLabelChange(e.target.value)} />
-            </div>
-            <div className="form-field">
-              <label>{editingKey ? 'Key (fixed once created)' : 'Key (auto-filled from label — edit if needed)'}</label>
-              <input
-                type="text"
-                value={form.key}
-                placeholder="e.g. equipment_photos"
-                disabled={!!editingKey}
-                onChange={(e) => onKeyChange(e.target.value)}
-              />
-            </div>
-          </div>
-          <div className="form-field">
-            <label>Description</label>
-            <textarea
-              value={form.description}
-              placeholder="What this item captures — shown as a hint on-site"
-              onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-            />
-          </div>
-          <label className="wf-check-row" style={{ padding: '2px 0 4px' }}>
-            <input type="checkbox" checked={form.enabled} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} />
-            Enabled (selectable on new/edited workflows)
-          </label>
-
-          {formError && <div className="q-hint err">{formError}</div>}
-
-          <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-            <button className="seal-submit-btn" style={{ maxWidth: 160 }} disabled={saving} onClick={save}>
-              {saving ? 'Saving…' : editingKey ? 'Save Changes' : 'Add Item'}
-            </button>
-            <button className="wf-btn" style={{ padding: '0 16px' }} disabled={saving} onClick={closeForm}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-
-      {sorted.length === 0 && !formOpen ? (
-        <div className="q-hint" style={{ padding: '8px 0' }}>No items yet.</div>
-      ) : (
-        <div className="wf-order-list">
+          {sorted.length === 0 && <EmptyState>No items yet.</EmptyState>}
           {sorted.map((it) => {
             const uses = usageCount(it.key)
-            const busy = busyKey === it.key
+            const built = BUILT_ITEM_KEYS.has(it.key)
             return (
-              <div className="wf-item-row" key={it.key}>
-                <div className="wf-item-body">
-                  <div className="wf-item-title">
-                    <span className="wf-order-label">{it.label}</span>
-                    {!it.enabled && <span className="wf-tag-disabled">disabled</span>}
-                    {uses > 0 && (
-                      <span className="q-hint" style={{ margin: 0 }}>
-                        used by {uses} workflow{uses === 1 ? '' : 's'}
-                      </span>
-                    )}
-                  </div>
-                  {it.description && <div className="q-hint wf-item-desc">{it.description}</div>}
-                </div>
-
-                {canEdit &&
-                  (deleteKey === it.key ? (
-                    <div className="wf-confirm">
-                      Delete?
-                      <button className="wf-btn danger" disabled={saving} onClick={() => confirmDelete(it.key)}>
-                        {saving ? '…' : 'Yes, delete'}
-                      </button>
-                      <button className="wf-btn" disabled={saving} onClick={() => setDeleteKey(null)}>
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="wf-item-actions">
-                      <button className="wf-btn" disabled={busy} onClick={() => toggleEnabled(it)}>
-                        {busy ? '…' : it.enabled ? 'Disable' : 'Enable'}
-                      </button>
-                      <button className="wf-btn" style={{ display: 'flex', alignItems: 'center', gap: 5 }} onClick={() => openEdit(it)}>
-                        <Pencil style={{ width: 12, height: 12 }} /> Edit
-                      </button>
-                      <button
-                        className="wf-btn danger"
-                        style={{ display: 'flex', alignItems: 'center', gap: 5 }}
-                        disabled={uses > 0}
-                        title={uses > 0 ? 'Remove it from every workflow first.' : undefined}
-                        onClick={() => setDeleteKey(it.key)}
-                      >
-                        <Trash2 style={{ width: 12, height: 12 }} /> Delete
-                      </button>
-                    </div>
-                  ))}
+              <div className="set-row" key={it.key} style={{ alignItems: 'flex-start' }}>
+                <span style={{ flex: 1, minWidth: 0 }} className="stack-s">
+                  <span style={{ fontSize: 14, opacity: it.enabled ? 1 : 0.6 }}>{it.label}</span>
+                  {(it.description || uses > 0 || !it.enabled) && (
+                    <span className="muted" style={{ gap: 0 }}>
+                      {[!it.enabled ? 'Disabled' : '', uses > 0 ? `Used by ${uses} workflow${uses === 1 ? '' : 's'}` : '', it.description].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </span>
+                <span className={built ? 'ready-chip' : 'na'} style={{ whiteSpace: 'nowrap', alignSelf: 'center' }}>
+                  {built ? 'Built' : 'Not built yet'}
+                </span>
+                {canEdit && (
+                  <button type="button" className="icon-btn" aria-label={`Edit ${it.label}`} style={{ alignSelf: 'center' }} onClick={() => openEdit(it)}>
+                    <Icon name="edit" size={18} />
+                  </button>
+                )}
               </div>
             )
           })}
         </div>
+        {!canEdit && <span className="muted">Only authorized editors can manage workflow items.</span>}
+      </div>
+
+      {formOpen && canEdit && (
+        <Modal
+          title={editingKey ? 'Edit item' : 'New item'}
+          onClose={closeForm}
+          width={560}
+          footer={
+            <div className="row" style={{ width: '100%' }}>
+              {editingKey && !confirmDelete && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  style={{ marginRight: 'auto', color: '#d64545' }}
+                  disabled={saving || editingUses > 0}
+                  title={editingUses > 0 ? 'Remove it from every workflow first.' : undefined}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Icon name="trash" size={16} />
+                  Delete
+                </button>
+              )}
+              {editingKey && confirmDelete && (
+                <span className="row" style={{ marginRight: 'auto' }}>
+                  <span className="muted">Delete this item?</span>
+                  <button type="button" className="btn btn-primary" style={{ background: '#d64545', color: '#fff' }} disabled={saving} onClick={() => void remove(editingKey)}>
+                    {saving ? 'Deleting…' : 'Yes, delete'}
+                  </button>
+                  <button type="button" className="btn btn-outline" disabled={saving} onClick={() => setConfirmDelete(false)}>
+                    Keep
+                  </button>
+                </span>
+              )}
+              <button type="button" className="btn btn-outline" disabled={saving} onClick={closeForm}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>
+                {saving ? 'Saving…' : editingKey ? 'Save changes' : 'Add item'}
+              </button>
+            </div>
+          }
+        >
+          <div className="stack">
+            <Field label="Label" htmlFor="wfi-label">
+              <input id="wfi-label" className="input" value={form.label} placeholder="e.g. Equipment photos" onChange={(e) => onLabelChange(e.target.value)} />
+            </Field>
+            <Field label="Key" htmlFor="wfi-key" hint={editingKey ? 'Fixed once created — workflows store it.' : 'Filled in from the label; edit if needed.'}>
+              <input
+                id="wfi-key"
+                className="input mono"
+                value={form.key}
+                placeholder="e.g. equipment_photos"
+                disabled={!!editingKey}
+                onChange={(e) => {
+                  setKeyTouched(true)
+                  setForm((f) => ({ ...f, key: e.target.value.toLowerCase() }))
+                }}
+              />
+            </Field>
+            <Field label="Description" htmlFor="wfi-desc">
+              <textarea
+                id="wfi-desc"
+                className="input"
+                value={form.description}
+                placeholder="What this item captures — shown as a hint on-site"
+                onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+              />
+            </Field>
+            <div className="set-row" style={{ borderTop: 0, padding: 0 }}>
+              <span style={{ flex: 1 }}>
+                <b style={{ fontWeight: 600 }}>Enabled</b>
+                <br />
+                <span className="muted">Can be added to new or edited workflows. Workflows already using it keep it either way.</span>
+              </span>
+              <Switch on={form.enabled} onChange={(v) => setForm((f) => ({ ...f, enabled: v }))} label="Enabled" />
+            </div>
+            {formError && <Notice warn>{formError}</Notice>}
+          </div>
+        </Modal>
       )}
-    </div>
+    </Card>
   )
 }

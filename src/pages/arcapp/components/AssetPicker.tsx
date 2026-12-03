@@ -6,6 +6,9 @@ type Props = {
   onChange: (asset: string) => void
   loading: boolean
   placeholder?: string
+  /** For a <label htmlFor>. */
+  id?: string
+  disabled?: boolean
 }
 
 /**
@@ -15,7 +18,7 @@ type Props = {
  * Originally built for Tamper Seals' standalone logging form; shared with RTFT's for the same
  * reason.
  */
-export default function AssetPicker({ options, value, onChange, loading, placeholder }: Props) {
+export default function AssetPicker({ options, value, onChange, loading, placeholder, id, disabled }: Props) {
   const [query, setQuery] = useState(value)
   const [open, setOpen] = useState(false)
 
@@ -38,10 +41,26 @@ export default function AssetPicker({ options, value, onChange, loading, placeho
   return (
     <div className="asset-picker">
       <input
+        id={id}
         type="text"
+        className="input"
+        role="combobox"
+        aria-expanded={open && !loading}
+        aria-autocomplete="list"
+        autoComplete="off"
         placeholder={loading ? 'Loading assets…' : (placeholder ?? 'Type to search assets...')}
         value={query}
-        disabled={loading}
+        disabled={loading || disabled}
+        onKeyDown={(e) => {
+          // Enter picks the top match, Escape closes the list without changing the pick.
+          if (e.key === 'Enter' && open && filtered.length > 0) {
+            e.preventDefault()
+            pick(filtered[0])
+          } else if (e.key === 'Escape') {
+            setOpen(false)
+            setQuery(value)
+          }
+        }}
         onFocus={() => setOpen(true)}
         onChange={(e) => {
           setQuery(e.target.value)
@@ -54,12 +73,14 @@ export default function AssetPicker({ options, value, onChange, loading, placeho
         }}
       />
       {open && !loading && (
-        <div className="asset-picker-list">
+        <div className="asset-picker-list" role="listbox">
           {filtered.length === 0 && <div className="asset-picker-empty">No matching assets.</div>}
           {filtered.map((o) => (
             <button
               type="button"
               key={o}
+              role="option"
+              aria-selected={o === value}
               className={`asset-picker-item${o === value ? ' active' : ''}`}
               // mousedown (not click) fires before the input's blur, so the pick registers
               // before onBlur would otherwise revert the query text and close the list first.

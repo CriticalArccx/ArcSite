@@ -1,11 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { useCurrentUser } from '../../lib/useCurrentUser'
-import { CURRENT_PROJECT, projectLabel } from '../../lib/project'
 import {
   useGetSchedule, useGetResultOptions, useSaveResult, useLogTamperSeals, useSubmitRtft,
   useGetSettings, useSaveSetting, useSaveDefaultAssignee, useGetWorkflows, useGetWorkflowItems, useGetCxAlloyLinkBase, parseCxAlloyLinkBase,
   useGetTasks, useSaveTask, useSetTaskDone, useSetTaskStatus, useDeleteTask, useGetTeams, useSaveTeam, useDeleteTeam,
+  queueGoogleTasksPush,
 } from '../../lib/api'
 import type { TaskInput, DefaultAssignee, MilestoneStatusStyles } from '../../lib/api'
 import { DEFAULT_MILESTONE_STATUS_STYLES } from '../../lib/api'
@@ -15,7 +15,9 @@ import type { ScheduleRow, ScheduleState, ActivityAnswer, Todo, Team, TeamMember
 import { localIsoDate, addDaysIso } from './utils'
 import Topbar from './components/Topbar'
 import Sidebar from './components/Sidebar'
-import ContextStrip from './components/ContextStrip'
+import HelpWidget from '../../arclab/HelpWidget'
+import { moduleForPath } from '../../arclab/modules'
+import { useTheme, themeClass } from '../../arclab/theme'
 import ActivityDrawer from './components/ActivityDrawer'
 import SignInPage from './components/SignInPage'
 import ProjectPickerPage from './components/ProjectPickerPage'
@@ -23,10 +25,9 @@ import { useOpenItemsData } from './components/OpenItemsTodoPanel'
 import type { SealPayloadRow } from './components/TamperSealSection'
 import type { RtftPayload } from './components/RtftSection'
 
-const SOURCE_LABEL = `${CURRENT_PROJECT}BackEndData`
-
 /**
- * The persistent app shell: sidebar navigation + everything every routed page might need,
+ * The persistent app shell (ArcLab redesign: header, nav rail, Help & Training button) plus
+ * everything every routed page might need,
  * fetched/held once here and handed down via <Outlet context>. Replaces the old single-page
  * Dashboard — each nav item that used to scroll to a section on one long page now routes to its
  * own page (see App.tsx), with this shell providing the surrounding chrome (topbar, sidebar,
@@ -35,10 +36,8 @@ const SOURCE_LABEL = `${CURRENT_PROJECT}BackEndData`
 export default function AppShell() {
   const { user, loading: userLoading, authError, projectChoice, confirmProject, signInWithGoogle, signInWithEmail, signOut, clearAuthError } = useCurrentUser()
   const location = useLocation()
-  // The tracker is a wide, data-dense grid — it gets the whole page (no 1200px content cap, no
-  // card chrome, no footer) instead of living in the standard boxed-panel content column every
-  // other page uses.
-  const isFullBleed = location.pathname.startsWith('/equipmenttracker')
+  // Light or dark (matte) theme, per browser — see src/arclab/theme.ts.
+  const [theme, setTheme] = useTheme()
 
   const scheduleFn = useGetSchedule()
   const optionsFn = useGetResultOptions()
@@ -167,6 +166,7 @@ export default function AppShell() {
         showTamperSeals?: boolean
         showRtft?: boolean
         showEquipmentTracker?: boolean
+        showPreArc?: boolean
       }
     | undefined
   const jointPackFolder = settingsData?.jointPackPhotosFolder ?? ''
@@ -204,6 +204,7 @@ export default function AppShell() {
   const showTamperSeals = settingsData?.showTamperSeals ?? true
   const showRtft = settingsData?.showRtft ?? true
   const showEquipmentTracker = settingsData?.showEquipmentTracker ?? true
+  const showPreArc = settingsData?.showPreArc ?? true
   const cxAlloyLinkBaseDetected = (cxAlloyLinkBaseFn.data as { domain: string; projectId: string } | null | undefined) ?? null
   // A manual Settings override always wins over auto-detection — see getCxAlloyLinkBase in
   // api.ts for why auto-detection alone can come back null (no Equipment Tracker data synced yet
@@ -263,6 +264,7 @@ export default function AppShell() {
     if (!current) return
     const done = !current.done
     await setTaskDoneFn.trigger({ id, done }).result
+    queueGoogleTasksPush()
     setTodos((prev) =>
       prev.map((t) => (t.id === id ? { ...t, done, status: done ? 'done' : 'todo', completedAt: done ? new Date().toISOString() : null } : t)),
     )
@@ -270,6 +272,7 @@ export default function AppShell() {
 
   async function moveTaskStatus(id: string, status: TaskStatus) {
     await setTaskStatusFn.trigger({ id, status }).result
+    queueGoogleTasksPush()
     setTodos((prev) =>
       prev.map((t) => (t.id === id ? { ...t, status, done: status === 'done', completedAt: status === 'done' ? new Date().toISOString() : null } : t)),
     )
@@ -279,12 +282,14 @@ export default function AppShell() {
     async (input: TaskInput) => {
       await saveTaskFn.trigger(input).result
       void tasksFn.trigger()
+      queueGoogleTasksPush()
     },
     [saveTaskFn, tasksFn],
   )
   const deleteTaskRecord = useCallback(
     async (id: string) => {
       await deleteTaskFn.trigger({ id }).result
+      queueGoogleTasksPush()
       setTodos((prev) => prev.filter((t) => t.id !== id))
     },
     [deleteTaskFn],
@@ -294,12 +299,15 @@ export default function AppShell() {
     async (input: { id?: string; name: string; members: TeamMember[] }) => {
       await saveTeamFn.trigger(input).result
       void teamsFn.trigger()
+      // Team membership decides whose Google Tasks a team To-Do goes to.
+      queueGoogleTasksPush()
     },
     [saveTeamFn, teamsFn],
   )
   const deleteTeamRecord = useCallback(
     async (id: string) => {
       await deleteTeamFn.trigger({ id }).result
+      queueGoogleTasksPush()
       setTeams((prev) => prev.filter((t) => t.id !== id))
       // A deleted team's tasks fall back to unassigned server-side (ON DELETE SET NULL) — refetch
       // so the task list reflects that instead of still showing the removed team.
@@ -376,6 +384,7 @@ export default function AppShell() {
     tasksError: tasksFn.error ?? '',
     onSaveTask: saveTaskRecord,
     onDeleteTask: deleteTaskRecord,
+    onReloadTasks: () => void tasksFn.trigger(),
 
     teams,
     teamsLoading: teamsFn.loading || !teamsFn.data,
@@ -443,10 +452,12 @@ export default function AppShell() {
     showTamperSeals,
     showRtft,
     showEquipmentTracker,
+    showPreArc,
     settingsLoading: settingsFn.loading,
     onSaveSetting: saveSetting,
     onSaveDefaultAssignee: saveDefaultAssignee,
     openItems,
+    allowedProjects: user?.allowedProjects ?? null,
   }
 
   // Hard gate: nothing else in this component renders until there's a real, authorized session.
@@ -454,56 +465,70 @@ export default function AppShell() {
   // that) — this only decides what JSX comes out the other end, and now that the fetch effects
   // above are themselves gated on `!!user`, no data request goes out before this point either.
   if (!user) {
+    const rootCls = `as-root ${themeClass(theme)}`
     if (projectChoice) {
-      return <ProjectPickerPage options={projectChoice.options} defaultKey={projectChoice.defaultKey} onChoose={confirmProject} onSignOut={signOut} />
+      return (
+        <div className={rootCls}>
+          <ProjectPickerPage options={projectChoice.options} defaultKey={projectChoice.defaultKey} onChoose={confirmProject} onSignOut={signOut} />
+        </div>
+      )
     }
     return (
-      <SignInPage
-        loading={userLoading}
-        authError={authError}
-        onGoogle={signInWithGoogle}
-        onEmail={signInWithEmail}
-        onClearError={clearAuthError}
-      />
+      <div className={rootCls}>
+        <SignInPage
+          loading={userLoading}
+          authError={authError}
+          onGoogle={signInWithGoogle}
+          onEmail={signInWithEmail}
+          onClearError={clearAuthError}
+        />
+      </div>
     )
   }
 
+
+  const visibleModules = {
+    prearc: showPreArc,
+    todo: showTodo,
+    deliverables: showMilestones,
+    activities: showSchedule,
+    checklists: showChecklists,
+    issues: showIssues,
+    submittals: showSubmittals,
+    lessons: showLessonsLearned,
+    jointpacks: jointPackEnabled,
+    tamperseals: showTamperSeals,
+    rtft: showRtft,
+    attributes: assetAttributesEnabled,
+    neta: netaTrackerEnabled,
+    equipment: showEquipmentTracker,
+  }
+
   return (
-    <div className="arcapp">
-      <div className="starfield" />
+    <div
+      className={`as-root ${themeClass(theme)}`}
+      style={{ ['--lp-action' as string]: '#4ebd4f', minHeight: '100vh', background: 'var(--neutrals-lightmode-light-mode-Page)', color: 'var(--neutrals-lightmode-light-mode-Textprimary)', fontFamily: "'Roboto', sans-serif", display: 'flex', flexDirection: 'column' }}
+    >
+      <Topbar
+        userName={userName}
+        userEmail={user.email}
+        userInitials={initials}
+        userRole={user.role}
+        allowedProjects={user.allowedProjects}
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onSignOut={handleAuthClick}
+      />
 
-      <Topbar userName={userName} userInitials={initials} allowedProjects={user.allowedProjects} onAuthClick={handleAuthClick} />
-      <ContextStrip />
+      <div className="app-body" style={{ display: 'flex', flexWrap: 'nowrap', flexGrow: 1, alignItems: 'stretch' }}>
+        <Sidebar visible={visibleModules} onSignOut={handleAuthClick} />
 
-      <div className="arcapp-layout">
-        <Sidebar
-          jointPackEnabled={jointPackEnabled}
-          assetAttributesEnabled={assetAttributesEnabled}
-          netaTrackerEnabled={netaTrackerEnabled}
-          showTodo={showTodo}
-          showMilestones={showMilestones}
-          showSchedule={showSchedule}
-          showChecklists={showChecklists}
-          showIssues={showIssues}
-          showSubmittals={showSubmittals}
-          showLessonsLearned={showLessonsLearned}
-          showTamperSeals={showTamperSeals}
-          showRtft={showRtft}
-          showEquipmentTracker={showEquipmentTracker}
-        />
-
-        <main className={isFullBleed ? 'main-full' : undefined}>
+        <main className="app-main" style={{ flex: '1 1 0', minWidth: 0, padding: 24, display: 'flex', flexDirection: 'column', gap: 24 }}>
           <Outlet context={outletContext} />
-
-          {!isFullBleed && (
-            <footer>
-              ArcSite Commissioning · {projectLabel(CURRENT_PROJECT)} · Deliverables are computed live
-              from their completion criteria, To-Dos read live from arcapp_tasks, and Scheduled
-              Activities from {SOURCE_LABEL}
-            </footer>
-          )}
         </main>
       </div>
+
+      <HelpWidget module={moduleForPath(location.pathname)} isAdmin={isAdmin} />
 
       {selectedRow && (
         <ActivityDrawer

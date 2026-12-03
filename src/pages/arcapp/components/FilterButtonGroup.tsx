@@ -14,27 +14,35 @@ export function toggleFilterValue(current: Set<string>, value: string): Set<stri
 }
 
 /** A row of toggle buttons for a multi-select filter (or, with a two-option `options` list and no
- * "All" entry, a plain single-select view switch) — pulled out of TamperSealLogPanel so Joint Pack
- * Photos' gallery filters and view-mode toggle can reuse the same look instead of duplicating it. */
+ * "All" entry, a plain single-select view switch), drawn as the design's segmented control
+ * (`.seg` / `.seg-btn.on`). Shared by Tamper Seals, Joint Packs' gallery and Authorized Users. */
 export default function FilterButtonGroup({
   label,
   options,
   selected,
   onToggle,
+  hideLabel,
 }: {
   label: string
   options: string[]
   selected: Set<string>
   onToggle: (value: string) => void
+  /** Keep the label for screen readers only. */
+  hideLabel?: boolean
 }) {
   return (
-    <div className="ts-filter-group">
-      <span className="ts-filter-label">{label}:</span>
-      {options.map((opt) => (
-        <button key={opt} type="button" className={`ts-filter-btn${selected.has(opt) ? ' active' : ''}`} onClick={() => onToggle(opt)}>
-          {opt}
-        </button>
-      ))}
+    <div className="row" style={{ gap: 8 }}>
+      <span className={hideLabel ? 'dd-sr' : 'lbl'}>{label}</span>
+      <div className="seg" role="group" aria-label={label}>
+        {options.map((opt) => {
+          const on = selected.has(opt)
+          return (
+            <button key={opt} type="button" className={'seg-btn' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onToggle(opt)}>
+              {opt}
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }

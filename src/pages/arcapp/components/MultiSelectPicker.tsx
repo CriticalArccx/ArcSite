@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { X } from 'lucide-react'
 
 type Props = {
   label: string
@@ -35,38 +34,43 @@ export default function MultiSelectPicker({ label, options, selected, onChange, 
   }
 
   return (
-    <div className="form-field">
-      <div className="wf-field-head">
-        <label>{label}</label>
-        <div className="wf-bulk">
+    <div className="field">
+      <div className="between" style={{ gap: 8 }}>
+        <span className="flabel">{label}</span>
+        <span className="row" style={{ gap: 6 }}>
           <button
             type="button"
-            className="wf-link-btn"
+            className="link-btn"
+            style={{ fontSize: 13 }}
             disabled={disabled || available.length === 0 || available.every((a) => selected.includes(a))}
             onClick={selectAll}
           >
             Select all{search.trim() ? ' shown' : ''}
           </button>
-          <span className="wf-bulk-sep">·</span>
-          <button type="button" className="wf-link-btn" disabled={disabled || selected.length === 0} onClick={deselectAll}>
+          <span className="muted" aria-hidden="true">
+            ·
+          </span>
+          <button type="button" className="link-btn" style={{ fontSize: 13 }} disabled={disabled || selected.length === 0} onClick={deselectAll}>
             Deselect all
           </button>
-        </div>
+        </span>
       </div>
       {selected.length > 0 && (
-        <div className="wf-chips" style={{ marginBottom: 8 }}>
+        <div className="row" style={{ gap: 6 }}>
           {selected.map((s) => (
-            <span className="wf-chip" key={s}>
+            <span className="chip" key={s} style={{ gap: 2 }}>
               {s}
-              <button className="wf-remove" style={{ marginLeft: 2 }} title="Remove" disabled={disabled} onClick={() => toggle(s, false)}>
-                <X style={{ width: 12, height: 12 }} />
+              <button type="button" className="wf-remove" aria-label={`Remove ${s}`} disabled={disabled} onClick={() => toggle(s, false)}>
+                ×
               </button>
             </span>
           ))}
         </div>
       )}
       <input
-        type="text"
+        type="search"
+        className="input"
+        aria-label={`Search ${label}`}
         placeholder={placeholder ?? 'Search…'}
         value={search}
         disabled={disabled}
@@ -74,13 +78,12 @@ export default function MultiSelectPicker({ label, options, selected, onChange, 
       />
       <div
         style={{
-          marginTop: 6,
           maxHeight: 220,
           overflowY: 'auto',
-          border: '1px solid var(--border-strong)',
-          borderRadius: 'var(--radius-sm)',
-          background: 'var(--bg-elev)',
-          padding: '4px 10px',
+          border: '1px solid var(--neutrals-lightmode-light-mode-Border)',
+          borderRadius: 8,
+          background: 'var(--as-sunk)',
+          padding: '2px 12px',
         }}
       >
         {available.length === 0 ? (

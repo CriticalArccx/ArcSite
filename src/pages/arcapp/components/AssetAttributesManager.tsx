@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Camera, RefreshCw, Save } from 'lucide-react'
 import { useGetEquipmentAttributes, useSaveAssetAttributes } from '../../../lib/api'
 import type { AssetAttributeRow } from '../../../lib/api'
+import ModuleBand from '../../../arclab/ModuleBand'
+import { Card, EmptyState, Icon, Notice } from '../../../arclab/ui'
 import MultiBoxOcrModal from './MultiBoxOcrModal'
 import CapabilityNotice from './CapabilityNotice'
+import AssetPicker from './AssetPicker'
+import './siteLogging.css'
 
 const ASSET_NAME_KEYS = ['Asset Name', 'Asset']
 
@@ -12,15 +15,17 @@ function assetNameOf(row: AssetAttributeRow): string {
   return ''
 }
 
+/** Blank or "TBD" counts as a missing value (highlighted in red, counted in the badge). */
 function isTbd(value: string): boolean {
-  const t = value.trim().toUpperCase()
+  const t = (value ?? '').trim().toUpperCase()
   return t === '' || t === 'TBD'
 }
 
 type AttrEntry = { key: string; display: string; value: string }
 type Group = { name: string; entries: AttrEntry[] }
 
-/** Splits "Group: Attribute" keys into { group, display } — ungrouped keys land under "General". */
+/** Splits "Group: Attribute" keys into { group, display } — ungrouped keys land under "General",
+ * which goes last (as in the design: Nameplate, Delivery, …, General). */
 function groupAttributes(row: AssetAttributeRow): Group[] {
   const groups = new Map<string, AttrEntry[]>()
   for (const [key, value] of Object.entries(row)) {
@@ -33,55 +38,71 @@ function groupAttributes(row: AssetAttributeRow): Group[] {
   }
   return Array.from(groups.entries())
     .map(([name, entries]) => ({ name, entries }))
-    .sort((a, b) => (a.name === 'General' ? -1 : b.name === 'General' ? 1 : a.name.localeCompare(b.name)))
+    .sort((a, b) => (a.name === 'General' ? 1 : b.name === 'General' ? -1 : a.name.localeCompare(b.name)))
 }
 
 export default function AssetAttributesManager({ canEdit, available }: { canEdit: boolean; available: boolean }) {
+  if (!available) {
+    return (
+      <>
+        <ModuleBand id="attributes" />
+        <CapabilityNotice
+          feature="Asset Attributes"
+          id="attributes"
+          reason="Not enabled for this project yet — turn it on in Settings once this project's Apps Script has the getEquipmentAttributes/saveAttributes/saveImageOnly/ocrImage actions."
+        />
+      </>
+    )
+  }
+  return <AttributesScreen canEdit={canEdit} />
+}
+
+function AttributesScreen({ canEdit }: { canEdit: boolean }) {
   const fn = useGetEquipmentAttributes()
   const saveFn = useSaveAssetAttributes()
+  const reload = () => fn.trigger().result.catch(() => {})
 
   useEffect(() => {
-    if (available) void fn.trigger()
+    void reload()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const rows = fn.data ?? []
-  const state = fn.error ? 'error' : fn.loading || !fn.data ? 'loading' : 'ready'
+  const rows = useMemo(() => fn.data ?? [], [fn.data])
+  const state = fn.error ? 'error' : !fn.data ? 'loading' : 'ready'
 
-  const [search, setSearch] = useState('')
   const [selectedAsset, setSelectedAsset] = useState<string | null>(null)
   const [form, setForm] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  const [ocrGroup, setOcrGroup] = useState<Group | null>(null)
+  const [scanOpen, setScanOpen] = useState(false)
+  const [missingOnly, setMissingOnly] = useState(false)
 
-  const selectedRow = useMemo(
-    () => (selectedAsset ? rows.find((r) => assetNameOf(r) === selectedAsset) ?? null : null),
-    [rows, selectedAsset],
-  )
+  const selectedRow = useMemo(() => (selectedAsset ? rows.find((r) => assetNameOf(r) === selectedAsset) ?? null : null), [rows, selectedAsset])
 
   // Reset the editable copy whenever a different asset is selected (or its data reloads).
   useEffect(() => {
     setForm(selectedRow ? { ...selectedRow } : {})
     setError('')
-    setSaved(false)
   }, [selectedRow])
 
   const assets = useMemo(
     () => Array.from(new Set(rows.map(assetNameOf).filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
     [rows],
   )
-  const filteredAssets = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return q ? assets.filter((a) => a.toLowerCase().includes(q)) : assets
-  }, [assets, search])
 
   const groups = useMemo(() => groupAttributes(form), [form])
-  const dirty = useMemo(
-    () => !!selectedRow && Object.keys(form).some((k) => (form[k] ?? '') !== (selectedRow[k] ?? '')),
-    [form, selectedRow],
-  )
+  const changedKeys = useMemo(() => (selectedRow ? Object.keys(form).filter((k) => (form[k] ?? '') !== (selectedRow[k] ?? '')) : []), [form, selectedRow])
+  const dirty = changedKeys.length > 0
+  const missingCount = useMemo(() => groups.reduce((n, g) => n + g.entries.filter((e) => isTbd(e.value)).length, 0), [groups])
+
+  function pickAsset(a: string) {
+    if (!a || a === selectedAsset) return
+    if (dirty && !window.confirm(`Discard ${changedKeys.length} unsaved change${changedKeys.length === 1 ? '' : 's'} to ${selectedAsset}?`)) return
+    setSelectedAsset(a)
+    setSaved(false)
+    setScanOpen(false)
+  }
 
   function applyOcrResults(results: Array<{ key: string; text: string }>) {
     if (!results.length) return
@@ -94,17 +115,15 @@ export default function AssetAttributesManager({ canEdit, available }: { canEdit
   }
 
   async function save() {
-    if (!selectedRow || !selectedAsset) return
-    const changes = Object.keys(form)
-      .filter((k) => (form[k] ?? '') !== (selectedRow[k] ?? ''))
-      .map((k) => ({ attribute: k, newValue: form[k] ?? '' }))
+    if (!selectedRow || !selectedAsset || !canEdit) return
+    const changes = changedKeys.map((k) => ({ attribute: k, newValue: form[k] ?? '' }))
     if (!changes.length) return
     setSaving(true)
     setError('')
     setSaved(false)
     try {
       await saveFn.trigger({ assetName: selectedAsset, changes }).result
-      await fn.trigger()
+      await fn.trigger().result
       setSaved(true)
     } catch (err) {
       setError('Failed to save: ' + (err instanceof Error ? err.message : String(err)))
@@ -113,134 +132,131 @@ export default function AssetAttributesManager({ canEdit, available }: { canEdit
     }
   }
 
-  if (!available) {
-    return (
-      <CapabilityNotice
-        feature="Asset Attributes"
-        id="attributes"
-        reason="Not enabled for this project yet — turn it on in Settings once this project's Apps Script has the getEquipmentAttributes/saveAttributes/saveImageOnly/ocrImage actions."
-      />
-    )
-  }
+  const scanEntries = groups.flatMap((g) => g.entries.map((e) => ({ key: e.key, display: e.display, group: g.name })))
 
   return (
-    <section className="panel" id="attributes">
-      <div className="panel-header">
-        <div className="panel-header-left">
-          <h2 className="panel-title">Asset Attributes</h2>
-          <span className="panel-count">{state === 'ready' ? `${assets.length} assets` : '—'}</span>
-        </div>
-        <div className="panel-header-right">
-          <button className={fn.loading ? 'icon-btn spin' : 'icon-btn'} title="Refresh" onClick={() => void fn.trigger()} aria-label="Refresh asset attributes">
-            <RefreshCw />
-          </button>
-        </div>
-      </div>
-      <div className="sync-note">
-        Nameplate/spec data per asset, from the same Google Sheet LaunchPad's Asset Attributes page
-        reads — grouped by the sheet's own "Group: Attribute" column headers.
-        {!canEdit ? ' Sign in as an authorized editor to edit.' : ''}
-      </div>
+    <>
+      <ModuleBand
+        id="attributes"
+        actions={
+          <>
+            <button type="button" className="btn btn-outline" onClick={() => void reload()} disabled={fn.loading}>
+              <Icon name="refresh" size={16} />
+              {fn.loading ? 'Refreshing…' : 'Refresh'}
+            </button>
+            {canEdit && (
+              <button type="button" className="btn btn-outline" disabled={!selectedRow} aria-expanded={scanOpen} onClick={() => setScanOpen((v) => !v)} title={selectedRow ? undefined : 'Pick an asset first'}>
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M6 10h8" />
+                </svg>
+                Scan photo
+              </button>
+            )}
+            {canEdit && (
+              <button type="button" className="btn btn-primary" disabled={!dirty || saving} onClick={save}>
+                {saving ? 'Saving…' : dirty ? `Save changes (${changedKeys.length})` : 'Save changes'}
+              </button>
+            )}
+          </>
+        }
+      />
 
-      <div className="panel-body">
-        {state === 'loading' && <div className="q-hint">Loading…</div>}
-        {state === 'error' && (
-          <div className="table-error" style={{ padding: '16px 0' }}>
-            Couldn&apos;t load asset attributes ({fn.error}).
-            <br />
-            <button className="retry-btn" onClick={() => void fn.trigger()}>
+      {state === 'loading' && (
+        <div className="surface">
+          <EmptyState>Loading asset attributes…</EmptyState>
+        </div>
+      )}
+      {state === 'error' && (
+        <div className="surface">
+          <EmptyState tone="error">
+            Couldn&apos;t load asset attributes ({fn.error}).{' '}
+            <button type="button" className="mini-btn" onClick={() => void reload()}>
               Retry
             </button>
-          </div>
-        )}
-
-        {state === 'ready' && (
-          <div className="attr-layout">
-            <div className="attr-sidebar">
-              <div className="attr-sidebar-search">
-                <input type="text" placeholder="Search assets…" value={search} onChange={(e) => setSearch(e.target.value)} />
-              </div>
-              <div className="attr-sidebar-list">
-                {filteredAssets.length === 0 && <div className="wf-order-empty">No matching assets.</div>}
-                {filteredAssets.map((a) => (
-                  <button
-                    key={a}
-                    type="button"
-                    className={`attr-asset-btn${selectedAsset === a ? ' active' : ''}`}
-                    onClick={() => setSelectedAsset(a)}
-                  >
-                    {a}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="attr-detail">
-              {!selectedRow ? (
-                <div className="attr-detail-empty">Select an asset from the directory to view its attributes.</div>
-              ) : (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
-                    <h3 style={{ margin: 0, color: 'var(--green)', fontSize: 20 }}>{selectedAsset}</h3>
-                    {canEdit && (
-                      <button className="seal-submit-btn" style={{ maxWidth: 180, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }} disabled={!dirty || saving} onClick={save}>
-                        <Save style={{ width: 14, height: 14 }} />
-                        {saving ? 'Saving…' : 'Save Changes'}
-                      </button>
-                    )}
-                  </div>
-                  {error && <div className="q-hint err" style={{ marginBottom: 14 }}>{error}</div>}
-                  {saved && !dirty && <div className="q-hint ok" style={{ marginBottom: 14 }}>Saved.</div>}
-
-                  {groups.map((g) => (
-                    <div className="attr-group" key={g.name}>
-                      <div className="attr-group-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>{g.name}</span>
-                        {canEdit && (
-                          <button
-                            type="button"
-                            className="wf-link-btn"
-                            style={{ display: 'flex', alignItems: 'center', gap: 5, textTransform: 'none', letterSpacing: 0 }}
-                            onClick={() => setOcrGroup(g)}
-                          >
-                            <Camera style={{ width: 13, height: 13 }} /> Scan Photo
-                          </button>
-                        )}
-                      </div>
-                      <div className="attr-grid">
-                        {g.entries.map((entry) => {
-                          const value = form[entry.key] ?? ''
-                          return (
-                            <div className={`attr-field${isTbd(value) ? ' tbd' : ''}`} key={entry.key}>
-                              <label title={entry.key}>{entry.display}</label>
-                              <input
-                                type="text"
-                                value={value}
-                                disabled={!canEdit}
-                                onChange={(e) => setForm((f) => ({ ...f, [entry.key]: e.target.value }))}
-                              />
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {ocrGroup && selectedAsset && (
-        <MultiBoxOcrModal
-          assetName={selectedAsset}
-          groupName={ocrGroup.name}
-          entries={ocrGroup.entries.map((e) => ({ key: e.key, display: e.display }))}
-          onApply={applyOcrResults}
-          onClose={() => setOcrGroup(null)}
-        />
+          </EmptyState>
+        </div>
       )}
-    </section>
+
+      {state === 'ready' && (
+        <>
+          <div className="row sl-form">
+            <label htmlFor="aa-asset" className="flabel">
+              Asset
+            </label>
+            <div style={{ width: 280, maxWidth: '100%' }}>
+              <AssetPicker id="aa-asset" options={assets} value={selectedAsset ?? ''} onChange={pickAsset} loading={false} placeholder={`Search ${assets.length} assets…`} />
+            </div>
+            {selectedRow && <span className={'cnt-chip' + (missingCount ? ' alert' : '')}>{missingCount} missing value{missingCount === 1 ? '' : 's'}</span>}
+            {selectedRow && missingCount > 0 && (
+              <label className="sl-check">
+                <input type="checkbox" className="chk" checked={missingOnly} onChange={(e) => setMissingOnly(e.target.checked)} /> Only missing
+              </label>
+            )}
+            {canEdit && <span className="muted">Only changed fields are sent.</span>}
+          </div>
+
+          {!canEdit && <Notice>You can view attributes. Sign in as an authorized editor to edit them or scan a nameplate.</Notice>}
+          {error && <Notice warn>{error}</Notice>}
+          {saved && !dirty && <Notice>Saved {selectedAsset}. LaunchPad sees the same values.</Notice>}
+
+          {scanOpen && selectedRow && selectedAsset && canEdit && (
+            <MultiBoxOcrModal key={selectedAsset} assetName={selectedAsset} entries={scanEntries} onApply={applyOcrResults} onClose={() => setScanOpen(false)} />
+          )}
+
+          {!selectedRow ? (
+            <div className="surface">
+              <EmptyState>{assets.length ? 'Pick an asset above to view and edit its attributes.' : 'No assets found in the attributes sheet.'}</EmptyState>
+            </div>
+          ) : (
+            <div className="as-grid3" style={{ alignItems: 'start' }}>
+              {groups.map((g, gi) => {
+                const entries = missingOnly ? g.entries.filter((e) => isTbd(e.value)) : g.entries
+                if (!entries.length) return null
+                const groupMissing = g.entries.filter((e) => isTbd(e.value)).length
+                return (
+                  <Card key={g.name}>
+                    <div className="stack sl-form" style={{ padding: 4 }}>
+                      <div className="between">
+                        <h2 className="h3">{g.name}</h2>
+                        {groupMissing > 0 && <span className="cnt-chip alert">{groupMissing} missing</span>}
+                      </div>
+                      {entries.map((entry, i) => {
+                        const value = form[entry.key] ?? ''
+                        const missing = isTbd(value)
+                        const changed = selectedRow && (selectedRow[entry.key] ?? '') !== value
+                        const id = `aa-f${gi}-${i}`
+                        return (
+                          <div className="field" key={entry.key}>
+                            <label htmlFor={id} title={entry.key}>
+                              {entry.display}
+                              {changed && (
+                                <span className="chip" style={{ marginLeft: 8 }}>
+                                  edited
+                                </span>
+                              )}
+                            </label>
+                            <input
+                              id={id}
+                              className={'input' + (missing ? ' missing' : '')}
+                              aria-invalid={missing}
+                              value={value}
+                              readOnly={!canEdit}
+                              onChange={(e) => {
+                                setForm((f) => ({ ...f, [entry.key]: e.target.value }))
+                                setSaved(false)
+                              }}
+                            />
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </>
   )
 }

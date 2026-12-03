@@ -1,4 +1,4 @@
-import './arcapp.css'
+import './arclab/index.css'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { isSupabaseConfigured } from './lib/supabaseClient'
 import AppShell from './pages/arcapp/AppShell'
@@ -12,6 +12,8 @@ import LessonsLearnedPage from './pages/arcapp/pages/LessonsLearnedPage'
 import AssetAttributesPage from './pages/arcapp/pages/AssetAttributesPage'
 import EquipmentTrackerPage from './pages/arcapp/pages/EquipmentTrackerPage'
 import SettingsPage from './pages/arcapp/pages/SettingsPage'
+import PreArcPage from './pages/arcapp/pages/PreArcPage'
+import ProjectsPage from './pages/arcapp/pages/ProjectsPage'
 import ChecklistReadyPanel from './pages/arcapp/components/ChecklistReadyPanel'
 import IssuesReviewPanel from './pages/arcapp/components/IssuesReviewPanel'
 import TamperSealLogPanel from './pages/arcapp/components/TamperSealLogPanel'
@@ -62,6 +64,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<AppShell />}>
         <Route index element={<DashboardPage />} />
+        <Route path="prearc" element={<PreArcPage />} />
         <Route path="todo" element={<TodoPage />} />
         <Route path="milestones" element={<MilestonesPage />} />
         <Route path="schedule" element={<SchedulePage />} />
@@ -76,6 +79,7 @@ export default function App() {
         <Route path="netatracker" element={<NetaTrackerPanel />} />
         <Route path="equipmenttracker" element={<EquipmentTrackerPage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="projects" element={<ProjectsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
