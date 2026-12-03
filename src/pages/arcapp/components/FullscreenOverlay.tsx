@@ -18,24 +18,22 @@ export default function FullscreenOverlay({ title, onClose, children }: Props) {
   }, [onClose])
 
   const overlay = (
-    <div className="fs-overlay open" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="fs-panel">
-        <div className="fs-header">
-          <h2>{title}</h2>
-          <button className="fs-close" onClick={onClose} aria-label="Close">
+    <>
+      <div className="ba-back" onClick={onClose} />
+      <section className="ba-modal" role="dialog" aria-label={title} style={{ width: 'min(1200px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 32px)' }}>
+        <header className="ba-head">
+          <h2 style={{ flex: 1 }}>{title}</h2>
+          <button type="button" className="ba-x" onClick={onClose} aria-label="Close">
             &times;
           </button>
-        </div>
-        <div className="fs-body">{children}</div>
-      </div>
-    </div>
+        </header>
+        <div className="ba-body">{children}</div>
+      </section>
+    </>
   )
 
-  // Portaled to the `.arcapp` root (not rendered in place) because callers mount this from deep
-  // inside <main>, which has its own `position:relative; z-index:1` — a stacking context that
-  // would otherwise trap this overlay's z-index:100 locally, rendering it BEHIND the sidebar
-  // (z-index:30, a sibling of <main>) wherever the two visually overlap on screen. Still inside
-  // `.arcapp` so its `.arcapp .fs-overlay` etc. CSS selectors keep matching.
-  const root = document.querySelector('.arcapp') ?? document.body
+  // Portaled to the themed `.as-root` (not rendered in place) so it sits above the header and nav
+  // rail and still picks up the light/dark theme variables.
+  const root = document.querySelector('.as-root') ?? document.body
   return createPortal(overlay, root)
 }

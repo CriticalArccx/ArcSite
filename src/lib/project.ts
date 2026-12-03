@@ -12,11 +12,16 @@
 
 export type ProjectKey = 'STY4' | 'SANNT1B' | 'RSE1A'
 
-export const PROJECTS: Array<{ key: ProjectKey; label: string }> = [
-  { key: 'STY4', label: 'STY4' },
-  { key: 'SANNT1B', label: 'SAN-NT1B' },
-  { key: 'RSE1A', label: 'RSE1A' },
+/** `siteName` is the site's friendly name shown next to the key in the header and project picker. */
+export const PROJECTS: Array<{ key: ProjectKey; label: string; siteName: string }> = [
+  { key: 'STY4', label: 'STY4', siteName: 'Phoenix DC3' },
+  { key: 'SANNT1B', label: 'SAN-NT1B', siteName: '' },
+  { key: 'RSE1A', label: 'RSE1A', siteName: '' },
 ]
+
+export function projectSiteName(key: ProjectKey): string {
+  return PROJECTS.find((p) => p.key === key)?.siteName ?? ''
+}
 
 const STORAGE_KEY = 'arcapp_project'
 const DEFAULT_PROJECT: ProjectKey = 'STY4'

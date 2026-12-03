@@ -1339,6 +1339,7 @@ export type AppSettings = {
   showTamperSeals: boolean
   showRtft: boolean
   showEquipmentTracker: boolean
+  showPreArc: boolean
 }
 export type MilestoneStatusStyle = { label: string; color: string }
 export type MilestoneStatusStyles = Record<Milestone['status'], MilestoneStatusStyle>
@@ -1441,6 +1442,7 @@ async function loadSettings(): Promise<AppSettings> {
     showTamperSeals: parseVisible(map.get('show_tamper_seals')),
     showRtft: parseVisible(map.get('show_rtft')),
     showEquipmentTracker: parseVisible(map.get('show_equipment_tracker')),
+    showPreArc: parseVisible(map.get('show_prearc')),
   }
 }
 export function useGetSettings() {
@@ -1491,6 +1493,7 @@ const ALLOWED_SETTING_KEYS = new Set([
   'show_tamper_seals',
   'show_rtft',
   'show_equipment_tracker',
+  'show_prearc',
 ])
 async function saveSetting(params: { key: string; value: string }): Promise<{ key: string; value: string }> {
   if (!ALLOWED_SETTING_KEYS.has(params.key)) throw new Error(`Unknown setting key: ${params.key}`)

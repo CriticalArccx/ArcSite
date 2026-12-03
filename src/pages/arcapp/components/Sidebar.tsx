@@ -1,119 +1,69 @@
 import { NavLink } from 'react-router-dom'
-import {
-  LayoutDashboard,
-  CheckSquare,
-  Flag,
-  CalendarDays,
-  ListChecks,
-  AlertTriangle,
-  FileCheck2,
-  Camera,
-  ShieldAlert,
-  ClipboardCheck,
-  Tag,
-  Grid3x3,
-  FileSpreadsheet,
-  Lightbulb,
-  Settings as SettingsIcon,
-} from 'lucide-react'
 import { hasCapability, type Capability } from '../../../lib/project'
+import { MODULES, type ModuleId } from '../../../arclab/modules'
+import { Icon } from '../../../arclab/ui'
 
-const NAV: Array<{ to: string; label: string; icon: typeof LayoutDashboard; requires?: Capability }> = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/todo', label: 'To-Do', icon: CheckSquare },
-  { to: '/milestones', label: 'Deliverables', icon: Flag },
-  { to: '/schedule', label: 'Activities', icon: CalendarDays },
-  { to: '/checklists', label: 'Checklists', icon: ListChecks, requires: 'cxAlloyActions' },
-  { to: '/issues', label: 'Issues', icon: AlertTriangle, requires: 'cxAlloyActions' },
-  { to: '/submittals', label: 'Submittals', icon: FileCheck2 },
-  { to: '/lessonslearned', label: 'Lessons Learned', icon: Lightbulb },
-  { to: '/tamperseals', label: 'Tamper Seals', icon: ShieldAlert, requires: 'siteLogging' },
-  { to: '/rtft', label: 'RTFT', icon: ClipboardCheck, requires: 'siteLogging' },
-  { to: '/equipmenttracker', label: 'Equipment Tracker', icon: Grid3x3 },
-  { to: '/settings', label: 'Settings', icon: SettingsIcon },
-]
-
-/** Joint Packs, Asset Attributes, and NETA Tracker aren't in the static NAV list above — unlike
- * the other gated items, their availability is a per-project Settings toggle
- * (`jointPackEnabled`/`assetAttributesEnabled`/`netaTrackerEnabled`), not a project.ts capability,
- * so they're spliced in conditionally instead of filtered via `requires`. */
-const JOINT_PACKS_NAV_ITEM = { to: '/jointpacks', label: 'Joint Packs', icon: Camera }
-const ASSET_ATTRIBUTES_NAV_ITEM = { to: '/attributes', label: 'Asset Attributes', icon: Tag }
-const NETA_NAV_ITEM = { to: '/netatracker', label: 'NETA Tracker', icon: FileSpreadsheet }
-
-/** Where to insert a spliced-in item: right before `before`, or at the end if `before` got
- * filtered out by its own `requires` gate (e.g. "Tamper Seals" on a `siteLogging`-less project) —
- * `findIndex` returning -1 would otherwise splice before the LAST item instead of at the end. */
-function insertionIndex(items: Array<{ to: string }>, before: string): number {
-  const idx = items.findIndex((i) => i.to === before)
-  return idx === -1 ? items.length : idx
+/** Modules that need a project capability (see src/lib/project.ts) to show at all. */
+const REQUIRES: Partial<Record<ModuleId, Capability>> = {
+  checklists: 'cxAlloyActions',
+  issues: 'cxAlloyActions',
+  tamperseals: 'siteLogging',
+  rtft: 'siteLogging',
 }
 
 type Props = {
-  jointPackEnabled: boolean
-  assetAttributesEnabled: boolean
-  netaTrackerEnabled: boolean
-  /** Settings → "Sidebar tabs" — admin-controlled per-project visibility for everything below
-   * except Dashboard ('/') and Settings itself ('/settings'), which are never toggleable: Dashboard
-   * is the landing page and Settings is where you'd turn either of those back on. Narrows further
-   * on top of the `requires` capability gate above where both apply (Checklists/Issues/Tamper
-   * Seals/RTFT) — never overrides it. */
-  showTodo: boolean
-  showMilestones: boolean
-  showSchedule: boolean
-  showChecklists: boolean
-  showIssues: boolean
-  showSubmittals: boolean
-  showLessonsLearned: boolean
-  showTamperSeals: boolean
-  showRtft: boolean
-  showEquipmentTracker: boolean
+  /** Per-module visibility: Settings → "Modules and tabs" switches, plus the per-project module
+   * toggles (Joint Packs, Asset Attributes, NETA Tracker). Dashboard and Settings always show. */
+  visible: Partial<Record<ModuleId, boolean>>
+  onSignOut: () => void
 }
 
-export default function Sidebar({
-  jointPackEnabled,
-  assetAttributesEnabled,
-  netaTrackerEnabled,
-  showTodo,
-  showMilestones,
-  showSchedule,
-  showChecklists,
-  showIssues,
-  showSubmittals,
-  showLessonsLearned,
-  showTamperSeals,
-  showRtft,
-  showEquipmentTracker,
-}: Props) {
-  const visible: Record<string, boolean> = {
-    '/todo': showTodo,
-    '/milestones': showMilestones,
-    '/schedule': showSchedule,
-    '/checklists': showChecklists,
-    '/issues': showIssues,
-    '/submittals': showSubmittals,
-    '/lessonslearned': showLessonsLearned,
-    '/tamperseals': showTamperSeals,
-    '/rtft': showRtft,
-    '/equipmenttracker': showEquipmentTracker,
-  }
-  const items = NAV.filter((item) => (!item.requires || hasCapability(item.requires)) && visible[item.to] !== false)
-  // Slotted after "Submittals" / before "Tamper Seals", matching where Joint Packs used to sit.
-  if (jointPackEnabled) items.splice(insertionIndex(items, '/tamperseals'), 0, JOINT_PACKS_NAV_ITEM)
-  // Slotted after "RTFT" / before "Equipment Tracker", matching where Attributes used to sit.
-  if (assetAttributesEnabled) items.splice(insertionIndex(items, '/equipmenttracker'), 0, ASSET_ATTRIBUTES_NAV_ITEM)
-  // Slotted after "Attributes" / before "Equipment Tracker", matching where it used to sit in NAV.
-  if (netaTrackerEnabled) items.splice(insertionIndex(items, '/equipmenttracker'), 0, NETA_NAV_ITEM)
+/**
+ * The ArcLab nav rail: a 64px icon rail that widens to show labels on hover or keyboard focus,
+ * and becomes a scrolling bottom bar on phones. Project switching, Settings and Log out sit in
+ * its footer.
+ */
+export default function Sidebar({ visible, onSignOut }: Props) {
+  const items = MODULES.filter((m) => m.id !== 'settings')
+    .filter((m) => !REQUIRES[m.id] || hasCapability(REQUIRES[m.id]!))
+    .filter((m) => m.id === 'dashboard' || visible[m.id] !== false)
+  const settings = MODULES.find((m) => m.id === 'settings')!
+  const cls = ({ isActive }: { isActive: boolean }) => 'nav-link' + (isActive ? ' active' : '')
   return (
-    <nav className="arcapp-sidebar" aria-label="Main">
-      <div className="arcapp-sidebar-nav">
-        {items.map(({ to, label, icon: Icon }) => (
-          <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
-            <Icon />
-            <span>{label}</span>
+    <div className="nav-rail" style={{ position: 'sticky', top: 64, left: 0, flex: 'none', width: 64, alignSelf: 'flex-start', height: 'calc(100vh - 64px)', zIndex: 20 }}>
+      <nav className="app-nav" aria-label="Modules" style={{ position: 'absolute', top: 0, left: 0, bottom: 0, padding: '16px 10px', display: 'flex', flexDirection: 'column', gap: 4, overflowX: 'hidden', overflowY: 'auto' }}>
+        <span className="lbl" style={{ padding: '0 12px 8px' }}>
+          Modules
+        </span>
+        {items.map((m) => (
+          <NavLink key={m.id} to={m.path} end={m.path === '/'} className={cls} title={m.label}>
+            <Icon name={m.icon} />
+            <span>{m.label}</span>
           </NavLink>
         ))}
-      </div>
-    </nav>
+        <div className="nav-foot" style={{ marginTop: 'auto', paddingTop: 16, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <NavLink to="/projects" className={cls} title="Switch project">
+            <Icon name="switch" />
+            <span>Switch project</span>
+          </NavLink>
+          <NavLink to={settings.path} className={cls} title="Settings">
+            <Icon name="settings" />
+            <span>Settings</span>
+          </NavLink>
+          <a
+            className="nav-link"
+            href="/"
+            title="Log out"
+            onClick={(e) => {
+              e.preventDefault()
+              onSignOut()
+            }}
+          >
+            <Icon name="logout" />
+            <span>Log out</span>
+          </a>
+        </div>
+      </nav>
+    </div>
   )
 }

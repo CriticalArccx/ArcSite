@@ -125,6 +125,7 @@ export type ShellContext = {
   showTamperSeals: boolean
   showRtft: boolean
   showEquipmentTracker: boolean
+  showPreArc: boolean
   settingsLoading: boolean
   onSaveSetting: (key: string, value: string) => Promise<void>
   onSaveDefaultAssignee: (prefix: string, result: DefaultAssignee) => Promise<void>

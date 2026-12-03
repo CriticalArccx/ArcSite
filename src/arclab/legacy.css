@@ -1,0 +1,74 @@
+/* -----------------------------------------------------------------------------
+ * Bridge styles: the small helper classes older ArcSite components still use (hints, form fields,
+ * checkbox rows, pickers, list editors) restyled in the ArcLab look, so shared pieces such as
+ * the CxAlloy status picker or default-assignee picker match the redesign wherever they appear.
+ * Screen layouts themselves use the redesign's classes (arcsite.css), not these.
+ * --------------------------------------------------------------------------- */
+.as-root{
+  --_txt:var(--neutrals-lightmode-light-mode-Textprimary);
+  --_txt2:var(--neutrals-lightmode-light-mode-Textsecondary);
+  --_surf:var(--neutrals-lightmode-light-mode-Surface);
+  --_sub:var(--neutrals-lightmode-light-mode-Subtle);
+  --_bd:var(--neutrals-lightmode-light-mode-Border);
+  --_bds:var(--neutrals-lightmode-light-mode-Borderstrong);
+  --_red:#d64545;
+}
+.as-root .q-hint{font:430 13px/1.5 'Roboto',sans-serif;color:var(--_txt2);margin-top:6px}
+.as-root .q-hint.err{color:var(--_red)}
+.as-root .q-hint.ok{color:var(--lp-ink)}
+.as-root .q-label{display:block;font:600 14px/1.5 'Roboto',sans-serif;color:var(--_txt);margin-bottom:8px}
+.as-root .form-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.as-root .form-field > label{font:600 13px/1.5 'Roboto',sans-serif;color:var(--_txt)}
+.as-root .form-field input:not([type=checkbox]):not([type=radio]),.as-root .form-field select,.as-root .form-field textarea{min-height:40px;border:1px solid var(--_bds);border-radius:6px;padding:0 12px;font:430 14px/1.5 'Roboto',sans-serif;background:var(--_surf);color:var(--_txt);width:100%}
+.as-root .form-field textarea{padding:8px 12px;min-height:88px;resize:vertical}
+.as-root .form-field input:focus,.as-root .form-field select:focus,.as-root .form-field textarea:focus{outline:2px solid #4ebd4f;outline-offset:0}
+.as-root .form-field input:disabled,.as-root .form-field select:disabled,.as-root .form-field textarea:disabled{opacity:.55;cursor:not-allowed}
+.as-root .seal-submit-btn{min-height:40px;padding:0 16px;border-radius:6px;border:1px solid transparent;background:var(--lp-action,#4ebd4f);color:#141718;font:700 14px/1.5 'Roboto',sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.as-root .seal-submit-btn:hover{filter:brightness(.9)}
+.as-root .seal-submit-btn:disabled{opacity:.45;cursor:not-allowed}
+.as-root .wf-btn,.as-root .retry-btn,.as-root .panel-action-btn{min-height:36px;padding:0 12px;border-radius:6px;border:1px solid var(--_bds);background:transparent;color:var(--_txt);font:600 13px/1.5 'Roboto',sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.as-root .wf-btn:hover,.as-root .retry-btn:hover,.as-root .panel-action-btn:hover{background:var(--_sub)}
+.as-root .wf-btn:disabled,.as-root .panel-action-btn:disabled{opacity:.45;cursor:not-allowed}
+.as-root .wf-btn.danger{color:var(--_red);border-color:var(--_red)}
+.as-root .panel-action-btn.active{background:var(--Arc-Green-tint);border-color:var(--lp-ink);color:var(--lp-ink)}
+.as-root .wf-link-btn{all:unset;cursor:pointer;font:600 13px/1.5 'Roboto',sans-serif;color:var(--lp-ink)}
+.as-root .wf-link-btn:hover:not(:disabled){text-decoration:underline}
+.as-root .wf-link-btn:disabled{color:var(--neutrals-lightmode-light-mode-Textdisabled);cursor:default}
+.as-root .wf-form{border:1px solid var(--_bd);background:var(--_surf);border-radius:12px;padding:16px}
+.as-root .wf-subtitle{margin:0 0 4px;font:600 15px/1.5 'Roboto',sans-serif;color:var(--_txt)}
+.as-root .wf-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.as-root .wf-bulk{display:flex;align-items:center;gap:6px}
+.as-root .wf-bulk-sep{color:var(--_txt2)}
+.as-root .wf-check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 18px}
+@media (max-width:640px){.as-root .wf-check-grid{grid-template-columns:minmax(0,1fr)}}
+.as-root .wf-check-row{display:flex;align-items:center;gap:10px;min-height:40px;font:430 14px/1.45 'Roboto',sans-serif;color:var(--_txt);cursor:pointer}
+.as-root .wf-check-row input{width:18px;height:18px;accent-color:var(--lp-ink);flex:none}
+.as-root .wf-chips{display:flex;flex-wrap:wrap;gap:6px}
+.as-root .wf-chip{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:0 10px;border-radius:9999px;background:var(--Arc-Green-tint);color:var(--lp-ink);font:600 12px/1.5 'Roboto',sans-serif}
+.as-root .wf-remove{all:unset;cursor:pointer;color:var(--_txt2);font-size:16px;line-height:1;padding:0 4px}
+.as-root .wf-remove:hover{color:var(--_red)}
+.as-root .wf-tag-disabled{display:inline-flex;align-items:center;min-height:20px;padding:0 8px;border-radius:9999px;background:var(--_sub);color:var(--_txt2);font:600 11px/1.5 'Roboto',sans-serif}
+.as-root .wf-order-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.as-root .wf-order-empty{font:430 13px/1.5 'Roboto',sans-serif;color:var(--_txt2);padding:10px 0}
+.as-root .wf-order-item{display:flex;align-items:center;gap:10px;background:var(--_surf);border:1px solid var(--_bd);border-radius:8px;padding:8px 12px}
+.as-root .wf-order-item.dragging{opacity:.45}
+.as-root .wf-order-item.drag-over{border-color:#4ebd4f;box-shadow:inset 0 0 0 1px #4ebd4f}
+.as-root .wf-order-num{font:600 12px/24px 'Roboto',sans-serif;width:24px;height:24px;border-radius:9999px;background:#1c1f21;color:#fff;text-align:center;flex:none}
+.matte .wf-order-num{background:#4ebd4f;color:#141718}
+.as-root .wf-order-label{flex:1;font:430 14px/1.45 'Roboto',sans-serif;color:var(--_txt)}
+.as-root .wf-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font:430 13px/1.5 'Roboto',sans-serif;color:var(--_red)}
+.as-root .table-empty,.as-root .table-error{padding:28px 16px;text-align:center;font:430 14px/1.5 'Roboto',sans-serif;color:var(--_txt2)}
+.as-root .table-error{color:var(--_red)}
+.as-root .skeleton-bar{height:12px;border-radius:4px;background:linear-gradient(90deg,var(--_sub) 25%,var(--_bd) 50%,var(--_sub) 75%);background-size:200% 100%;animation:al-shimmer 1.4s infinite}
+@keyframes al-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.as-root .asset-picker{position:relative}
+.as-root .asset-picker-list{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:51;max-height:280px;overflow:auto;background:var(--_surf);border:1px solid var(--_bds);border-radius:8px;box-shadow:0 12px 28px rgba(20,23,24,.2);padding:6px;display:flex;flex-direction:column;gap:1px}
+.as-root .asset-picker-item{all:unset;box-sizing:border-box;display:flex;align-items:center;min-height:36px;padding:6px 10px;border-radius:4px;cursor:pointer;font:600 13px/1.4 ui-monospace,'Roboto Mono',Menlo,monospace;color:var(--_txt)}
+.as-root .asset-picker-item:hover,.as-root .asset-picker-item.active{background:var(--Arc-Green-tint);color:var(--lp-ink)}
+.as-root .asset-picker-empty{padding:12px;font:430 13px/1.5 'Roboto',sans-serif;color:var(--_txt2)}
+.as-root .ts-filter-group{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px;background:var(--_sub);border-radius:6px}
+.as-root .ts-filter-label{font:600 11px/1.5 'Roboto',sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--_txt2);padding:0 6px}
+.as-root .ts-filter-btn{min-height:32px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:var(--_txt2);font:600 13px/1.5 'Roboto',sans-serif;cursor:pointer}
+.as-root .ts-filter-btn:hover{color:var(--_txt)}
+.as-root .ts-filter-btn.active{background:var(--lp-action,#4ebd4f);color:#141718}
+.matte .ts-filter-group{background:#1c1f21;box-shadow:inset 0 0 0 1px #35342f}
