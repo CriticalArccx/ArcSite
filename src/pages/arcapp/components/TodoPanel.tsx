@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { Maximize2, Pencil, Trash2 } from 'lucide-react'
 import type { Team, Todo } from '../types'
 import { todoTagLabel, todoDueDisplay, todoAssignmentLabel } from '../utils'
+import { Card, Icon } from '../../../arclab/ui'
+import './workViews.css'
 
 type TodoListProps = {
   todos: Todo[]
@@ -13,37 +14,34 @@ type TodoListProps = {
   onDelete?: (id: string) => void
 }
 
+/** Compact checklist of tasks (`.ws-item` rows) — the Dashboard widget's list. */
 export function TodoList({ todos, onToggle, teams = [], onEdit, onDelete }: TodoListProps) {
   return (
-    <div className="todo-list">
+    <div className="stack-s" style={{ gap: 0 }}>
       {todos.map((t) => {
         const due = todoDueDisplay(t)
         const assignment = todoAssignmentLabel(t, teams)
         return (
-          <div key={t.id} className={t.done ? 'todo-item done' : 'todo-item'}>
-            <div className={t.done ? 'todo-check checked' : 'todo-check'} onClick={() => onToggle(t.id)} />
-            <div className="todo-main">
-              <p className="todo-text">{t.text}</p>
-              <div className="todo-meta">
-                <span className={`tag ${t.tag}`}>{todoTagLabel(t.tag)}</span>
-                {t.sys && <span className="todo-sys">{t.sys}</span>}
-                <span className={due.today ? 'todo-due today' : 'todo-due'}>{due.text}</span>
-                {assignment && <span className="todo-assigned">{assignment}</span>}
+          <div key={t.id} className="ws-item">
+            <input type="checkbox" className="chk" aria-label={t.done ? 'Mark not done' : 'Mark done'} checked={t.done} onChange={() => onToggle(t.id)} />
+            <div className="stack-s" style={{ gap: 4, flex: 1, minWidth: 0 }}>
+              <span style={{ fontSize: 14, lineHeight: 1.45, textDecoration: t.done ? 'line-through' : undefined, overflowWrap: 'anywhere' }}>{t.text}</span>
+              <div className="row" style={{ gap: 6 }}>
+                <span className={`prio ${t.tag}`}>{todoTagLabel(t.tag)}</span>
+                {t.sys && <span className="tag">{t.sys}</span>}
+                <span className={'muted' + (due.today ? ' ws-due-late' : '')}>{due.text}</span>
+                {assignment && <span className="muted">· {assignment}</span>}
               </div>
             </div>
-            {(onEdit || onDelete) && (
-              <div className="todo-actions">
-                {onEdit && (
-                  <button className="icon-btn" title="Edit" onClick={() => onEdit(t)} aria-label="Edit task">
-                    <Pencil style={{ width: 14, height: 14 }} />
-                  </button>
-                )}
-                {onDelete && (
-                  <button className="icon-btn" title="Delete" onClick={() => onDelete(t.id)} aria-label="Delete task">
-                    <Trash2 style={{ width: 14, height: 14 }} />
-                  </button>
-                )}
-              </div>
+            {onEdit && (
+              <button type="button" className="icon-btn" title="Edit" onClick={() => onEdit(t)} aria-label="Edit task">
+                <Icon name="edit" size={16} />
+              </button>
+            )}
+            {onDelete && (
+              <button type="button" className="icon-btn" title="Delete" onClick={() => onDelete(t.id)} aria-label="Delete task">
+                <Icon name="trash" size={16} />
+              </button>
             )}
           </div>
         )
@@ -57,33 +55,29 @@ type TodoPanelProps = {
   onToggle: (id: string) => void
   onExpand: () => void
   /** Checklist/Issue/NETA "My Tasks" rows + default-assignee summary cards (see useOpenItemsData
-   * in AppShell.tsx) — rendered above the manual task list, same as the full To-Do page does, so
-   * these notices show up here too instead of only appearing once you open the To-Do page. */
+   * in AppShell.tsx) — rendered above the manual task list, same as the full To-Do page does. */
   extraRows?: ReactNode
-  /** How many of the above count toward the header's "N open" — kept separate from `todos.length`
-   * since these aren't Todo records and have no `done` state to filter on. */
+  /** How many of the above count toward the header's "N open". */
   extraOpenCount?: number
 }
 
 export default function TodoPanel({ todos, onToggle, onExpand, extraRows, extraOpenCount = 0 }: TodoPanelProps) {
   const open = todos.filter((t) => !t.done).length + extraOpenCount
   return (
-    <section className="panel" id="todo">
-      <div className="panel-header">
-        <div className="panel-header-left">
-          <h2 className="panel-title">Your To-Dos</h2>
-          <span className="panel-count">{open} open</span>
-        </div>
-        <div className="panel-header-right">
-          <button className="icon-btn" title="Expand" onClick={onExpand} aria-label="Expand to-dos">
-            <Maximize2 />
+    <Card>
+      <div className="stack" style={{ padding: 4 }}>
+        <div className="between">
+          <div className="row">
+            <h2 className="h2">Your to-dos</h2>
+            <span className="cnt-chip">{open} open</span>
+          </div>
+          <button type="button" className="icon-btn" title="Open To-Do" onClick={onExpand} aria-label="Open To-Do">
+            <Icon name="external" size={18} />
           </button>
         </div>
-      </div>
-      <div className="panel-body">
         {extraRows}
         <TodoList todos={todos} onToggle={onToggle} />
       </div>
-    </section>
+    </Card>
   )
 }

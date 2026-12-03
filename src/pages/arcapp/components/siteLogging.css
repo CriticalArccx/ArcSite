@@ -1,0 +1,45 @@
+/* Small additions for the site-logging screens (Tamper Seals, RTFT, Joint Packs, Asset Attributes)
+ * on top of the design's own arcsite.css classes. Colours come from the theme tokens so both the
+ * dark (.matte) and light (.lite) themes work. Everything is scoped with an `sl-` prefix. */
+
+/* Live camera preview (Joint Packs) — fills the design's `.cam` frame. */
+.sl-video{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#0d0f10;display:block}
+
+/* A real photo inside the design's `.photo-ph` placeholder slot. */
+.sl-photo{position:relative;display:block;aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:var(--neutrals-lightmode-light-mode-Subtle);text-decoration:none}
+.sl-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.sl-photo .sl-photo-cap{position:absolute;left:6px;bottom:6px;padding:0 6px;border-radius:4px;background:rgba(20,23,24,.72);color:#fff;font:600 11px/1.6 'Roboto',sans-serif}
+.sl-photo.queued{box-shadow:inset 0 0 0 2px #4ebd4f}
+.sl-photo-x{position:absolute;top:4px;right:4px;width:32px;height:32px;border-radius:9999px;border:0;background:rgba(20,23,24,.72);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+
+/* Scrollable asset directory (Joint Packs list view, Asset Attributes). */
+.sl-dir{max-height:560px;overflow-y:auto;padding-right:2px}
+
+/* OCR box drawing (Asset Attributes → Scan photo). */
+.sl-ocr-wrap{position:relative;display:inline-block;max-width:100%;user-select:none;-webkit-user-select:none;border-radius:8px;overflow:hidden;line-height:0}
+.sl-ocr-wrap img{max-width:100%;max-height:62vh;display:block}
+.sl-ocr-box{position:absolute;border:2px solid #4ebd4f;background:rgba(78,189,79,.18);pointer-events:none}
+.sl-ocr-draft{position:absolute;border:2px dashed #4ebd4f;background:rgba(78,189,79,.12);pointer-events:none}
+.sl-ocr-label{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:2px;padding:0 0 0 6px;background:#4ebd4f;color:#141718;font:600 11px/22px 'Roboto',sans-serif;border-radius:0 0 4px 0;white-space:nowrap;pointer-events:auto}
+.sl-ocr-label button{all:unset;cursor:pointer;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center}
+
+/* Seal range preview rows. */
+.sl-excluded td{opacity:.5}
+.sl-tbl-input{min-height:36px}
+
+/* Check rows big enough to tap. */
+.sl-check{display:inline-flex;align-items:center;gap:8px;min-height:40px;font:430 14px/1.5 'Roboto',sans-serif;color:var(--neutrals-lightmode-light-mode-Textprimary);cursor:pointer}
+
+/* Touch targets on tablet/phone: these screens are used on site on iPads and phones. */
+@media (max-width:1100px){
+  .sl-form .input,.sl-form select.input{min-height:44px}
+  .sl-tbl-input{min-height:44px}
+  .sl-check{min-height:44px}
+  .as-root .asset-picker-item{min-height:44px}
+  .sl-dir{max-height:none}
+  .sl-photo-x{width:40px;height:40px}
+}
+
+/* A count chip that is also a button (RTFT coverage badge). */
+.sl-chip-btn{border:0;cursor:pointer;min-height:32px;font-family:inherit}
+@media (max-width:1100px){.sl-chip-btn{min-height:44px}}

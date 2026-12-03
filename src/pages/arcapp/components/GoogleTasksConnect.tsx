@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { RefreshCw } from 'lucide-react'
+import { Icon } from '../../../arclab/ui'
+import './workViews.css'
 import { connectGoogleTasks, disconnectGoogleTasks, getGoogleTasksStatus, syncGoogleTasks } from '../../../lib/api'
 import type { GoogleTasksStatus } from '../../../lib/api'
 
@@ -117,45 +118,53 @@ export default function GoogleTasksConnect({ signedIn, onPulled }: { signedIn: b
   }
 
   return (
-    <div className="gtasks">
+    <div className="stack-s" style={{ gap: 4, alignItems: 'flex-end' }}>
       {!connected ? (
-        <button type="button" className="wf-btn" disabled={busy !== ''} onClick={connect}>
+        <button type="button" className="btn btn-outline" disabled={busy !== ''} onClick={connect}>
+          <Icon name="link" size={16} />
           {busy === 'connect' ? 'Opening Google…' : 'Connect Google Tasks'}
         </button>
       ) : (
-        <div className="gtasks-row">
-          <span className="gtasks-label" title={status.googleEmail ?? undefined}>
-            Google Tasks · synced {ago(status.lastSyncAt)}
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <span className="muted" title={status.googleEmail ?? undefined}>
+            Google Tasks sync: connected{status.googleEmail ? ` as ${status.googleEmail}` : ''} · synced {ago(status.lastSyncAt)} · completions sync both ways
           </span>
-          <button type="button" className="wf-btn gtasks-icon-btn" disabled={busy !== ''} onClick={() => void sync(true)} aria-label="Sync with Google Tasks now" title="Sync now">
-            <RefreshCw className={busy === 'sync' ? 'spin' : undefined} style={{ width: 13, height: 13 }} />
+          <button
+            type="button"
+            className={'icon-btn' + (busy === 'sync' ? ' ws-spin' : '')}
+            disabled={busy !== ''}
+            onClick={() => void sync(true)}
+            aria-label="Sync with Google Tasks now"
+            title="Sync now"
+          >
+            <Icon name="refresh" size={18} />
           </button>
           {confirmDisconnect ? (
-            <span className="wf-confirm">
-              Remove the ArcSite list from your Google Tasks?
-              <button type="button" className="wf-btn" disabled={busy !== ''} onClick={disconnect}>
+            <span className="row">
+              <span className="ws-err">Remove the ArcSite list from your Google Tasks?</span>
+              <button type="button" className="mini-btn no" disabled={busy !== ''} onClick={disconnect}>
                 {busy === 'disconnect' ? '…' : 'Disconnect'}
               </button>
-              <button type="button" className="wf-btn" disabled={busy !== ''} onClick={() => setConfirmDisconnect(false)}>
+              <button type="button" className="mini-btn" disabled={busy !== ''} onClick={() => setConfirmDisconnect(false)}>
                 Cancel
               </button>
             </span>
           ) : (
-            <button type="button" className="wf-btn" disabled={busy !== ''} onClick={() => setConfirmDisconnect(true)}>
+            <button type="button" className="mini-btn" disabled={busy !== ''} onClick={() => setConfirmDisconnect(true)}>
               Disconnect
             </button>
           )}
         </div>
       )}
       {connected && status.lastError && !message && (
-        <div className="q-hint err gtasks-msg">
+        <span className="ws-err">
           {status.lastError}{' '}
-          <button type="button" className="gtasks-link" onClick={connect}>
+          <button type="button" className="rowbtn" onClick={connect}>
             Reconnect
           </button>
-        </div>
+        </span>
       )}
-      {message && <div className={`q-hint ${message.ok ? 'ok' : 'err'} gtasks-msg`}>{message.text}</div>}
+      {message && <span className={message.ok ? 'ws-ok' : 'ws-err'}>{message.text}</span>}
     </div>
   )
 }

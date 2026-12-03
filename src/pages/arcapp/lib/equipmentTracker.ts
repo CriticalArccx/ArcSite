@@ -496,3 +496,80 @@ export function buildAssetCards(
     }
   })
 }
+
+// ---------------------------------------------------------------------------
+// ArcLab redesign: map a phase onto the design system's StatusBadge states and the checklist
+// tile tones, and count a phase's done/total checklists. The status TEXT shown is always the
+// sheet's own Overall Status; only the badge shape/colour is derived here, from the same System
+// Config lists the rest of this file uses.
+// ---------------------------------------------------------------------------
+
+export type BadgeStatus = 'draft' | 'notStarted' | 'inProgress' | 'partial' | 'success' | 'failure' | 'closed' | 'removed'
+export type Tone = 'ok' | 'warn' | 'bad' | 'idle'
+
+/** StatusBadge state for one phase of one asset. */
+export function phaseBadgeStatus(p: PhaseSummary): BadgeStatus {
+  if (!p.applicable) return 'draft'
+  if (p.complete) return 'success'
+  const s = norm(p.status)
+  if (/(fail|failed|reject|rejected)/.test(s)) return 'failure'
+  if (/issue/.test(s)) return 'partial'
+  if (/not started|not ready|pending|waiting/.test(s)) return 'notStarted'
+  if (p.totalSupport > 0 && p.openSupport.length === p.totalSupport) return 'notStarted'
+  return 'inProgress'
+}
+
+export function badgeTone(s: BadgeStatus): Tone {
+  if (s === 'success' || s === 'closed') return 'ok'
+  if (s === 'notStarted' || s === 'draft' || s === 'removed') return 'idle'
+  if (s === 'failure' || s === 'partial') return 'bad'
+  return 'warn'
+}
+
+/** "done/total" supporting checklists (or tests) for a phase, or "—" when it has none. */
+export function phaseCount(p: PhaseSummary): { done: number; total: number; text: string } {
+  const total = p.totalSupport
+  const done = Math.max(0, total - p.openSupport.length)
+  return { done, total, text: total ? `${done}/${total}` : '—' }
+}
+
+/** The phase the asset is in now (first applicable phase not finished), else its last phase. */
+export function currentPhase(card: AssetCard): PhaseSummary | undefined {
+  return card.phases.find((p) => p.level === card.group) ?? card.phases[card.phases.length - 1]
+}
+
+/** Optional completion dates the sheet may carry (e.g. "L2 Complete Date"). The standard tracker
+ * sheet has none; when a project's sheet adds such a column the calendar uses it directly. */
+export function sheetPhaseDates(row: EquipmentTrackerRow): Partial<Record<PhaseLevel, string>> {
+  const out: Partial<Record<PhaseLevel, string>> = {}
+  for (const [k, v] of Object.entries(row)) {
+    if (k.endsWith('_Link') || !v) continue
+    const m = /^(L[234])\b.*\bdate\b/i.exec(k)
+    if (!m) continue
+    const t = Date.parse(String(v))
+    if (Number.isNaN(t)) continue
+    const d = new Date(t)
+    const p = (n: number) => String(n).padStart(2, '0')
+    out[m[1].toUpperCase() as PhaseLevel] = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  }
+  return out
+}
+
+/** One asset as the redesigned tracker screens use it: its row, board card, and filter values. */
+export type EqAsset = {
+  /** Stable key for selection: the asset tag, or its row index when the tag is blank. */
+  id: string
+  row: EquipmentTrackerRow
+  card: AssetCard
+  filterValues: RowFilterValues
+  issuesOpen: CombinedOpen
+}
+
+/** StatusBadge state for a single gate/support item of a phase. */
+export function itemBadgeStatus(level: PhaseLevel, status: string, config: EquipmentTrackerConfig): BadgeStatus {
+  if (!status) return 'notStarted'
+  if (isPhaseStatusComplete(level, status, config)) return 'success'
+  if (/not started/i.test(status)) return 'notStarted'
+  if (/fail|reject/i.test(status)) return 'failure'
+  return 'inProgress'
+}

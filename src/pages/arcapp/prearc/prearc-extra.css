@@ -1,0 +1,64 @@
+/* Pre-Arc additions on top of src/arclab/prearc.css: dark-theme versions of the colours that
+   stylesheet hard-codes, plus a few small pieces the React port needs. */
+
+.pa-err{color:#a2483a}
+.pa-st.pim{background:#dde8f0;color:#2f5370}
+.pa-st.late{color:#a2483a;border-color:#a2483a}
+.pa-arow .mini-btn:disabled,.pa-auto .btn:disabled{opacity:.5;cursor:not-allowed}
+.pa-kcard .pa-rowt{width:100%}
+.pa-fcn .t{word-break:break-word}
+
+/* Tablet / phone */
+@media (max-width:1100px){
+  .pa-kcard .mini-btn,.pa-dep{min-height:44px}
+  .pa-board{scroll-snap-type:x proximity}
+  .pa-col{scroll-snap-align:start}
+  .pa-arow{grid-template-columns:minmax(0,1fr)}
+  .pa-arow > .pa-svc{justify-self:start}
+}
+@media (max-width:640px){
+  .pa-kpis{grid-template-columns:minmax(0,1fr)}
+  .pa-roles{grid-template-columns:minmax(0,1fr)}
+  .pa-wk{grid-template-columns:90px minmax(0,1fr) 48px}
+  .pa-wk > .pa-st{display:none}
+  .pa-col{width:84vw}
+  .pa-fcwrap{max-height:70vh}
+}
+
+/* Dark theme (.matte) */
+.matte .pa-err{color:#f29483}
+.matte .pa-st.doing{background:#3e3218;color:#f0d27a}
+.matte .pa-st.done{background:#1d3a28;color:#9fe0b4}
+.matte .pa-st.ready{background:rgba(78,189,79,.14);color:#8cd48d}
+.matte .pa-st.wait{background:#24272a;color:#b5afa2}
+.matte .pa-st.na{background:transparent;border-color:#5a5954;color:#b5afa2}
+.matte .pa-st.pim{background:#22314f;color:#a9c1f5}
+.matte .pa-st.late{color:#f29483;border-color:#f29483}
+.matte .pa-due.late{color:#f29483}
+.matte .pa-yes.on{background:var(--lp-action,#4ebd4f);color:#141718}
+.matte .pa-no.on{background:#f3f2ee;color:#141718}
+.matte .pa-row.sel{background:#1d3a28}
+.matte .pa-svc{background:#24272a;color:#d6d3cb}
+.matte .pa-avatar{background:rgba(78,189,79,.14)}
+.matte .pa-fcn{background:#1c1f21;border-color:#5a5954;color:#f3f2ee}
+.matte .pa-fcn .m{color:#b5afa2}
+.matte .pa-fcn.s-done{background:#1d3a28;border-color:#4ebd4f}
+.matte .pa-fcn.s-doing{background:#3e3218;border-color:#e8913a}
+.matte .pa-fcn.s-ready{border-color:#4ebd4f}
+.matte .pa-fcn.s-wait{background:#24272a}
+.matte .pa-fcn.s-pim{background:#22314f;border-color:#7fa9e8}
+.matte .pa-fcn.sel{outline-color:#f3f2ee}
+.matte .pa-fcsvg .e{stroke:#6f6c64}
+.matte .pa-fcsvg .ea{fill:#6f6c64}
+.matte .pa-fcsvg .e.crit{stroke:#ee6f58}
+.matte .pa-fcsvg .ea.crit{fill:#ee6f58}
+.matte .pa-fcsvg .e.hl{stroke:#f3f2ee}
+.matte .pa-fcsvg .ea.hl{fill:#f3f2ee}
+.matte .pa-proof.ask{border-color:#ee6f58}
+.matte .dd-pop{background:#1c1f21;border-color:#5a5954}
+.matte .dd-opt{color:#f3f2ee}
+.matte .dd-opt:hover,.matte .dd-opt.hl{background:#24272a}
+
+/* Flow chart "today" line */
+.pa-fctoday{position:absolute;top:0;width:2px;background:var(--lp-action,#4ebd4f);pointer-events:none;z-index:1}
+.pa-fctoday span{position:absolute;top:30px;left:4px;font:600 11px/1 'Roboto',sans-serif;color:var(--lp-ink,#358537);background:var(--neutrals-lightmode-light-mode-Surface);padding:2px 4px;border-radius:4px;white-space:nowrap}

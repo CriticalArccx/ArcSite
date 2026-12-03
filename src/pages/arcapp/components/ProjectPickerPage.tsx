@@ -1,4 +1,7 @@
-import { PROJECTS, type ProjectKey } from '../../../lib/project'
+import type { ProjectKey } from '../../../lib/project'
+import { useTheme } from '../../../arclab/theme'
+import { Icon } from '../../../arclab/ui'
+import ProjectCards from './ProjectCards'
 
 type Props = {
   /** Which projects this person can actually reach — already filtered to their allowed_projects
@@ -12,67 +15,42 @@ type Props = {
 }
 
 /**
- * Shown once per browser session (see PROJECT_CONFIRMED_KEY in useCurrentUser.ts) right after
- * sign-in, for anyone who can reach more than one project — replaces silently landing in whatever
- * project localStorage last had (or the STY4 default) without ever being asked. Picking a project
- * other than CURRENT_PROJECT reloads the page (ProjectPickerPage itself doesn't need to handle
- * that — see confirmProject in useCurrentUser.ts); picking the one already current just continues
- * straight into the app shell.
+ * "Choose a project" (ArcLab redesign "ProjectPicker"), shown once per browser session right after
+ * sign-in for anyone who can reach more than one project (see PROJECT_CONFIRMED_KEY in
+ * useCurrentUser.ts). Picking a project other than CURRENT_PROJECT reloads the page (see
+ * confirmProject in useCurrentUser.ts); picking the current one continues straight into the app.
  */
 export default function ProjectPickerPage({ options, defaultKey, onChoose, onSignOut }: Props) {
-  const items = PROJECTS.filter((p) => options.includes(p.key))
-
+  const [theme, setTheme] = useTheme()
+  const dark = theme === 'dark'
+  const themeLabel = dark ? 'Switch to light mode' : 'Switch to dark mode'
   return (
-    <div className="arcapp">
-      <div className="starfield" />
-      <div className="signin-page">
-        <div className="signin-page-card">
-          <div className="signin-page-brand">
-            <svg viewBox="0 0 100 100" width="44" height="44">
-              <path d="M14 66 A36 36 0 0 1 86 66" fill="none" stroke="url(#arcGrad3)" strokeWidth="8" strokeLinecap="round" />
-              <circle cx="50" cy="30" r="3.4" fill="#8cd48d" />
-              <defs>
-                <linearGradient id="arcGrad3" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor="#8cd48d" />
-                  <stop offset="100%" stopColor="#358537" />
-                </linearGradient>
-              </defs>
-            </svg>
-            <div>
-              <div className="brand-text">
-                Arc<b>App</b>
-              </div>
-              <div className="brand-tagline">Mission Control for Commissioning</div>
-            </div>
-          </div>
-
-          <h3 style={{ marginTop: 22 }}>Which project?</h3>
-          <p className="q-hint" style={{ marginTop: 0 }}>You have access to more than one — pick one to continue.</p>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14 }}>
-            {items.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                className="seal-submit-btn"
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-                onClick={() => onChoose(p.key)}
-              >
-                <span>{p.label}</span>
-                {p.key === defaultKey && (
-                  <span className="status-chip muted" style={{ fontSize: 11 }}>
-                    Last used
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          <button className="wf-btn" style={{ width: '100%', padding: '10px 0', marginTop: 18 }} type="button" onClick={onSignOut}>
-            Sign out
-          </button>
+    <div style={{ minHeight: '100vh', background: 'var(--neutrals-lightmode-light-mode-Page)', color: 'var(--neutrals-lightmode-light-mode-Textprimary)', fontFamily: "'Roboto', sans-serif", display: 'flex', flexDirection: 'column' }}>
+      <header className="app-header" style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '8px 24px', minHeight: 64 }}>
+        <span className="brand" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <img className="brand-logo" src="/icon.svg" alt="" />
+          <span style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.5 }}>ArcSite</span>
+        </span>
+        <div style={{ flexGrow: 1 }} />
+        <span className="ca-word hide-phone" role="img" aria-label="CriticalArc">
+          Critical<b>Arc</b>
+        </span>
+        <button type="button" className="icon-btn theme-btn" aria-label={themeLabel} title={themeLabel} onClick={() => setTheme(dark ? 'light' : 'dark')}>
+          <Icon name={dark ? 'sun' : 'moon'} />
+        </button>
+      </header>
+      <main className="app-main" style={{ width: '100%', maxWidth: 1120, margin: '0 auto', padding: '48px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
+        <div className="stack-s">
+          <h1 style={{ margin: 0, fontSize: 32, fontWeight: 600, lineHeight: 1.5 }}>Choose a project</h1>
+          <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+            To-Dos, teams, submittals, settings and workflows are kept separately per project. Modules a project isn’t wired for are hidden.
+          </p>
         </div>
-      </div>
+        <ProjectCards options={options} currentKey={defaultKey} currentLabel="Last used" onChoose={onChoose} />
+        <button type="button" className="link-btn" style={{ alignSelf: 'flex-start' }} onClick={onSignOut}>
+          Sign out
+        </button>
+      </main>
     </div>
   )
 }

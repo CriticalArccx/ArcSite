@@ -36,13 +36,16 @@ type Props = {
    * authorized list — kept visible/selectable rather than silently dropped (same pattern as
    * CxAlloyStatusPicker's stale-value handling). */
   staleName?: string | null
+  id?: string
+  /** Defaults to the design's `.input` look. */
+  className?: string
 }
 
-export default function PersonSelect({ users, loadingUsers, value, onChange, disabled, staleName }: Props) {
+export default function PersonSelect({ users, loadingUsers, value, onChange, disabled, staleName, id, className = 'input' }: Props) {
   const selectedUser = users.find((u) => u.email.toLowerCase() === value.toLowerCase())
   const stale = !!value && !selectedUser
   return (
-    <select value={value} disabled={disabled || loadingUsers} onChange={(e) => onChange(e.target.value)}>
+    <select id={id} className={className} value={value} disabled={disabled || loadingUsers} onChange={(e) => onChange(e.target.value)}>
       <option value="">{loadingUsers ? 'Loading people…' : '— Select a person —'}</option>
       {users.map((u) => (
         <option key={u.id} value={u.email}>

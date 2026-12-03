@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { SealSummary } from '../types'
 import { parseOmitted, parseSealNumberParts } from '../utils'
 import { hasCapability } from '../../../lib/project'
+import { Icon } from '../../../arclab/ui'
+import './siteLogging.css'
 
 type SealInstance = {
   id: number
@@ -83,7 +85,7 @@ function buildSealRange(inst: SealInstance): RangeResult {
     return { error: 'First seal # must be less than or equal to the last.' }
   }
   const padWidth = startParts.num.length // preserves leading-zero width, e.g. "001" -> "010" not "10"
-  // Omitted entries match against the FULL seal number (case-insensitive), not just the bare
+  // Skipped entries match against the FULL seal number (case-insensitive), not just the bare
   // number, since the range itself can include letters now too.
   const omittedSet = new Set(parseOmitted(inst.omit).map((o) => o.toLowerCase()))
   const sealNumbers: string[] = []
@@ -95,23 +97,41 @@ function buildSealRange(inst: SealInstance): RangeResult {
   return { sealNumbers }
 }
 
-function previewFor(inst: SealInstance): { text: string; cls: string } {
-  if (!inst.start.trim() || !inst.end.trim()) return { text: 'Enter a first and last seal number.', cls: 'seal-preview' }
+type Tone = 'muted' | 'ok' | 'err'
+const TONE_COLOR: Record<Tone, string | undefined> = { muted: undefined, ok: 'var(--lp-ink)', err: '#d64545' }
+
+function previewFor(inst: SealInstance): { text: string; tone: Tone } {
+  if (!inst.start.trim() || !inst.end.trim()) return { text: 'Enter a first and last seal number.', tone: 'muted' }
   const result = buildSealRange(inst)
-  if ('error' in result) return { text: result.error, cls: 'seal-preview err' }
+  if ('error' in result) return { text: result.error, tone: 'err' }
   const { sealNumbers } = result
-  if (sealNumbers.length === 0) return { text: 'All seals in this range are omitted.', cls: 'seal-preview err' }
+  if (sealNumbers.length === 0) return { text: 'All seals in this range are skipped.', tone: 'err' }
   const omitted = parseOmitted(inst.omit)
-  const omitText = omitted.length ? ` (excluding ${omitted.join(', ')})` : ''
+  const omitText = omitted.length ? ` (skipping ${omitted.join(', ')})` : ''
   const rangeText = `${sealNumbers[0]}–${sealNumbers[sealNumbers.length - 1]}`
-  return { text: `${sealNumbers.length} seal${sealNumbers.length === 1 ? '' : 's'}: ${rangeText}${omitText}`, cls: 'seal-preview ok' }
+  return { text: `${sealNumbers.length} seal${sealNumbers.length === 1 ? '' : 's'}: ${rangeText}${omitText}`, tone: 'ok' }
 }
 
+function Msg({ text, tone }: { text: string; tone: Tone }) {
+  if (!text) return null
+  return (
+    <span className="muted" role={tone === 'err' ? 'alert' : 'status'} style={{ color: TONE_COLOR[tone] }}>
+      {text}
+    </span>
+  )
+}
+
+/**
+ * Seal range entry, used on the Tamper Seals page ("Log seals") and inside an activity's drawer.
+ * Flow from the design and tamperseal.html: type one or more ranges → "Generate preview" expands
+ * them into individual, editable rows → "Confirm and save" writes only the rows still included.
+ * Nothing is saved before the preview is confirmed.
+ */
 export default function TamperSealSection({ assetName, location, authUser, selectedDate, onSubmit }: Props) {
   const [instances, setInstances] = useState<SealInstance[]>([newInstance()])
   const [preview, setPreview] = useState<PreviewSeal[] | null>(null)
   const [log, setLog] = useState<SealSummary[]>([])
-  const [msg, setMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'q-hint' })
+  const [msg, setMsg] = useState<{ text: string; tone: Tone }>({ text: '', tone: 'muted' })
   const [busy, setBusy] = useState(false)
 
   // No sign-in required to log tamper seals yet — attribute the entry if someone happens to be
@@ -119,11 +139,13 @@ export default function TamperSealSection({ assetName, location, authUser, selec
   const disabled = busy
 
   if (!hasCapability('siteLogging')) {
-    return <div className="q-hint">Tamper Seal logging isn&apos;t available for this project yet.</div>
+    return <p className="muted">Tamper Seal logging isn&apos;t available for this project yet.</p>
   }
 
   function update(id: number, patch: Partial<SealInstance>) {
     setInstances((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)))
+    // A preview built from the old range would be stale now.
+    if (preview) setPreview(null)
   }
   function addInstance() {
     setInstances((prev) => [...prev, newInstance()])
@@ -133,35 +155,27 @@ export default function TamperSealSection({ assetName, location, authUser, selec
       const next = prev.filter((i) => i.id !== id)
       return next.length ? next : [newInstance()]
     })
+    if (preview) setPreview(null)
   }
 
-  /** Step 1 -> 2: expand every range into individual, independently-editable preview rows. Nothing is saved yet. */
+  /** Expand every range into individual, independently-editable preview rows. Nothing is saved yet. */
   function generatePreview() {
     const rows: PreviewSeal[] = []
     for (const inst of instances) {
       const result = buildSealRange(inst)
       if ('error' in result) {
-        setMsg({ text: result.error, cls: 'q-hint err' })
+        setMsg({ text: result.error, tone: 'err' })
         return
       }
       for (const sealNumber of result.sealNumbers) {
-        rows.push({
-          id: nextPreviewId(),
-          sealNumber,
-          subArea: inst.subArea.trim(),
-          notes: inst.notes.trim(),
-          status: 'Intact',
-          include: true,
-        })
+        rows.push({ id: nextPreviewId(), sealNumber, subArea: inst.subArea.trim(), notes: inst.notes.trim(), status: 'Intact', include: true })
       }
     }
-
     if (rows.length === 0) {
-      setMsg({ text: 'No seals to preview — check your ranges and omitted numbers.', cls: 'q-hint err' })
+      setMsg({ text: 'No seals to preview — check your ranges and skipped numbers.', tone: 'err' })
       return
     }
-
-    setMsg({ text: '', cls: 'q-hint' })
+    setMsg({ text: '', tone: 'muted' })
     setPreview(rows)
   }
 
@@ -173,15 +187,15 @@ export default function TamperSealSection({ assetName, location, authUser, selec
   }
   function discardPreview() {
     setPreview(null)
-    setMsg({ text: '', cls: 'q-hint' })
+    setMsg({ text: '', tone: 'muted' })
   }
 
-  /** Step 2 -> saved: only rows still checked "include" actually get written. */
+  /** Only rows still ticked "include" actually get written. */
   async function confirmPreview() {
     if (!preview) return
     const included = preview.filter((r) => r.include)
     if (included.length === 0) {
-      setMsg({ text: 'Nothing selected — check at least one seal or discard.', cls: 'q-hint err' })
+      setMsg({ text: 'Nothing selected — include at least one seal or discard the preview.', tone: 'err' })
       return
     }
     const payloadRows: SealPayloadRow[] = included.map((r) => ({
@@ -195,7 +209,7 @@ export default function TamperSealSection({ assetName, location, authUser, selec
     }))
 
     setBusy(true)
-    setMsg({ text: `Logging ${payloadRows.length} seal${payloadRows.length === 1 ? '' : 's'}…`, cls: 'q-hint' })
+    setMsg({ text: `Saving ${payloadRows.length} seal${payloadRows.length === 1 ? '' : 's'}…`, tone: 'muted' })
     try {
       await onSubmit(payloadRows)
       const now = new Date().toLocaleTimeString()
@@ -204,209 +218,167 @@ export default function TamperSealSection({ assetName, location, authUser, selec
       const first = included[0]?.sealNumber ?? ''
       const last = included[included.length - 1]?.sealNumber ?? ''
       setLog((prev) => [{ text: `${included.length} seal${included.length === 1 ? '' : 's'}: ${first}–${last}${skipText}`, time: now }, ...prev])
-      setMsg({ text: `Logged ${included.length} seal${included.length === 1 ? '' : 's'}.`, cls: 'q-hint ok' })
+      setMsg({ text: `Saved ${included.length} seal${included.length === 1 ? '' : 's'}.`, tone: 'ok' })
       setPreview(null)
       setInstances([newInstance()])
     } catch (err) {
-      setMsg({ text: 'Failed to log seals: ' + (err instanceof Error ? err.message : String(err)), cls: 'q-hint err' })
+      setMsg({ text: 'Failed to save seals: ' + (err instanceof Error ? err.message : String(err)), tone: 'err' })
     } finally {
       setBusy(false)
     }
   }
 
   const includedCount = preview ? preview.filter((r) => r.include).length : 0
+  const multi = instances.length > 1
 
   return (
-    <div className="q-block">
-      <label className="q-label">Tamper seal log</label>
-
-      {!preview && (
-        <>
-          <div>
-            {instances.map((inst) => {
-              const p = previewFor(inst)
-              return (
-                <div className="seal-instance" key={inst.id}>
-                  <div className="seal-instance-head">
-                    <span className="seal-instance-title">Seal Range</span>
-                    <button
-                      className="seal-remove-btn"
-                      type="button"
-                      title="Remove this range"
-                      disabled={disabled}
-                      onClick={() => removeInstance(inst.id)}
-                    >
-                      &times;
-                    </button>
-                  </div>
-                  <div className="seal-row3">
-                    <div className="seal-field">
-                      <label>First seal #</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 48201 or A-48201"
-                        value={inst.start}
-                        disabled={disabled}
-                        onChange={(e) => update(inst.id, { start: e.target.value })}
-                      />
-                    </div>
-                    <div className="seal-field">
-                      <label>Last seal #</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 48215 or A-48215"
-                        value={inst.end}
-                        disabled={disabled}
-                        onChange={(e) => update(inst.id, { end: e.target.value })}
-                      />
-                    </div>
-                    <div className="seal-field">
-                      <label>Omitted (comma-sep)</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 48205, A-48210"
-                        value={inst.omit}
-                        disabled={disabled}
-                        onChange={(e) => update(inst.id, { omit: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                  <div className="seal-field">
-                    <label>Sub area (optional)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. North panel"
-                      value={inst.subArea}
-                      disabled={disabled}
-                      onChange={(e) => update(inst.id, { subArea: e.target.value })}
-                    />
-                  </div>
-                  <div className="seal-field">
-                    <label>Inspection notes (optional)</label>
-                    <textarea
-                      placeholder="Anything worth noting"
-                      value={inst.notes}
-                      disabled={disabled}
-                      onChange={(e) => update(inst.id, { notes: e.target.value })}
-                    />
-                  </div>
-                  <div className={p.cls}>{p.text}</div>
-                </div>
-              )
-            })}
+    <div className="stack sl-form">
+      {instances.map((inst, idx) => {
+        const p = previewFor(inst)
+        const fid = `ts-${inst.id}`
+        return (
+          <div
+            key={inst.id}
+            className="stack-s"
+            style={multi && idx > 0 ? { paddingTop: 12, borderTop: '1px solid var(--neutrals-lightmode-light-mode-Subtle)' } : undefined}
+          >
+            {multi && (
+              <div className="between">
+                <span className="lbl">Range {idx + 1}</span>
+                <button type="button" className="icon-btn" aria-label={`Remove range ${idx + 1}`} title="Remove this range" disabled={disabled} onClick={() => removeInstance(inst.id)}>
+                  <Icon name="trash" size={18} />
+                </button>
+              </div>
+            )}
+            {/* auto-fit rather than as-grid4: this also renders inside the narrow activity drawer. */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 16 }}>
+              <div className="field">
+                <label htmlFor={`${fid}-f`}>First seal #</label>
+                <input id={`${fid}-f`} className="input mono" placeholder="e.g. 004320" value={inst.start} disabled={disabled} onChange={(e) => update(inst.id, { start: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fid}-l`}>Last seal #</label>
+                <input id={`${fid}-l`} className="input mono" placeholder="e.g. 004329" value={inst.end} disabled={disabled} onChange={(e) => update(inst.id, { end: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fid}-s`}>Skipped numbers</label>
+                <input id={`${fid}-s`} className="input mono" placeholder="e.g. 004324, 004326" value={inst.omit} disabled={disabled} onChange={(e) => update(inst.id, { omit: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fid}-sub`}>Sub area</label>
+                <input id={`${fid}-sub`} className="input" placeholder="Panel C" value={inst.subArea} disabled={disabled} onChange={(e) => update(inst.id, { subArea: e.target.value })} />
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor={`${fid}-n`}>Notes</label>
+              <textarea id={`${fid}-n`} className="input" placeholder="Anything worth noting" value={inst.notes} disabled={disabled} onChange={(e) => update(inst.id, { notes: e.target.value })} />
+            </div>
+            <Msg text={p.text} tone={p.tone} />
           </div>
+        )
+      })}
 
-          <button className="seal-add-btn" type="button" disabled={disabled} onClick={addInstance}>
-            + Add Another Range
-          </button>
-          <button className="seal-submit-btn" type="button" disabled={disabled} onClick={generatePreview}>
-            Generate Preview
-          </button>
-          <div className={msg.cls}>
-            {msg.text || (busy ? '' : authUser ? `Signed in as ${authUser}.` : 'Logged without a signoff — not signed in.')}
-          </div>
-        </>
-      )}
+      <div className="row">
+        <button type="button" className="btn btn-outline" disabled={disabled} onClick={addInstance}>
+          <Icon name="plus" size={16} />
+          Add another range
+        </button>
+        <button type="button" className="btn btn-outline" disabled={disabled} onClick={generatePreview}>
+          {preview ? 'Regenerate preview' : 'Generate preview'}
+        </button>
+        <button type="button" className="btn btn-primary" disabled={disabled || !preview || includedCount === 0} onClick={confirmPreview}>
+          {busy ? 'Saving…' : preview ? `Confirm and save ${includedCount} seal${includedCount === 1 ? '' : 's'}` : 'Confirm and save'}
+        </button>
+      </div>
 
       {preview && (
-        <div className="seal-preview-panel">
-          <div className="seal-preview-head">
-            <div>
-              <div className="seal-preview-title">
-                Review {preview.length} seal{preview.length === 1 ? '' : 's'} — {assetName}
+        <div className="stack-s">
+          <div className="between">
+            <div className="stack-s" style={{ gap: 0 }}>
+              <b style={{ fontWeight: 600 }}>
+                Review {preview.length} seal{preview.length === 1 ? '' : 's'} · <span className="mono">{assetName}</span>
                 {location ? ` · ${location}` : ''}
-              </div>
-              <div className="q-hint" style={{ margin: 0 }}>
-                Nothing is saved yet. Uncheck any seal that shouldn&apos;t go through, edit fields as needed, then confirm.
-              </div>
+              </b>
+              <span className="muted">Nothing is saved yet. Untick any seal that shouldn&apos;t go in, edit as needed, then confirm.</span>
             </div>
-            <div className="seal-preview-bulk">
-              <button type="button" className="wf-link-btn" disabled={disabled} onClick={() => setAllIncluded(true)}>
-                Select all
+            <div className="row">
+              <button type="button" className="mini-btn" disabled={disabled} onClick={() => setAllIncluded(true)}>
+                Include all
               </button>
-              <span className="wf-bulk-sep">·</span>
-              <button type="button" className="wf-link-btn" disabled={disabled} onClick={() => setAllIncluded(false)}>
-                Deselect all
+              <button type="button" className="mini-btn" disabled={disabled} onClick={() => setAllIncluded(false)}>
+                Exclude all
+              </button>
+              <button type="button" className="mini-btn" disabled={disabled} onClick={discardPreview}>
+                Discard preview
               </button>
             </div>
           </div>
-
-          <div className="seal-preview-list">
-            {preview.map((r) => (
-              <div className={`seal-preview-row${r.include ? '' : ' excluded'}`} key={r.id}>
-                <input
-                  type="checkbox"
-                  checked={r.include}
-                  disabled={disabled}
-                  title={r.include ? 'Included — uncheck to exclude' : 'Excluded — check to include'}
-                  onChange={(e) => updatePreviewRow(r.id, { include: e.target.checked })}
-                />
-                <div className="seal-preview-cell num">
-                  <label>Seal #</label>
-                  <input
-                    type="text"
-                    value={r.sealNumber}
-                    disabled={disabled || !r.include}
-                    onChange={(e) => updatePreviewRow(r.id, { sealNumber: e.target.value })}
-                  />
-                </div>
-                <div className="seal-preview-cell">
-                  <label>Sub area</label>
-                  <input
-                    type="text"
-                    value={r.subArea}
-                    disabled={disabled || !r.include}
-                    onChange={(e) => updatePreviewRow(r.id, { subArea: e.target.value })}
-                  />
-                </div>
-                <div className="seal-preview-cell status">
-                  <label>Status</label>
-                  <select
-                    value={r.status}
-                    disabled={disabled || !r.include}
-                    onChange={(e) => updatePreviewRow(r.id, { status: e.target.value })}
-                  >
-                    {STATUS_OPTIONS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="seal-preview-cell notes">
-                  <label>Notes</label>
-                  <input
-                    type="text"
-                    value={r.notes}
-                    disabled={disabled || !r.include}
-                    onChange={(e) => updatePreviewRow(r.id, { notes: e.target.value })}
-                  />
-                </div>
-              </div>
-            ))}
+          <div className="tbl-wrap">
+            <table className="tbl" style={{ minWidth: 640 }}>
+              <thead>
+                <tr>
+                  <th style={{ width: 56 }}>
+                    <span className="dd-sr">Include</span>
+                  </th>
+                  <th>Seal #</th>
+                  <th>Sub area</th>
+                  <th>Status</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.map((r) => (
+                  <tr key={r.id} className={r.include ? undefined : 'sl-excluded'}>
+                    <td>
+                      <label className="sl-check" style={{ justifyContent: 'center', minWidth: 32 }}>
+                        <input
+                          type="checkbox"
+                          className="chk"
+                          checked={r.include}
+                          disabled={disabled}
+                          aria-label={`Include seal ${r.sealNumber}`}
+                          onChange={(e) => updatePreviewRow(r.id, { include: e.target.checked })}
+                        />
+                      </label>
+                    </td>
+                    <td>
+                      <input className="input mono sl-tbl-input" aria-label="Seal number" value={r.sealNumber} disabled={disabled || !r.include} onChange={(e) => updatePreviewRow(r.id, { sealNumber: e.target.value })} />
+                    </td>
+                    <td>
+                      <input className="input sl-tbl-input" aria-label="Sub area" value={r.subArea} disabled={disabled || !r.include} onChange={(e) => updatePreviewRow(r.id, { subArea: e.target.value })} />
+                    </td>
+                    <td>
+                      <select className="input sl-tbl-input" aria-label="Status" value={r.status} disabled={disabled || !r.include} onChange={(e) => updatePreviewRow(r.id, { status: e.target.value })}>
+                        {STATUS_OPTIONS.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input className="input sl-tbl-input" aria-label="Notes" value={r.notes} disabled={disabled || !r.include} onChange={(e) => updatePreviewRow(r.id, { notes: e.target.value })} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-
-          <div style={{ display: 'flex', gap: 10, marginTop: 12, alignItems: 'center' }}>
-            <button className="seal-submit-btn" style={{ maxWidth: 220 }} type="button" disabled={disabled || includedCount === 0} onClick={confirmPreview}>
-              {busy ? 'Saving…' : `Confirm & Save ${includedCount} Seal${includedCount === 1 ? '' : 's'}`}
-            </button>
-            <button className="wf-btn" style={{ padding: '0 16px' }} type="button" disabled={disabled} onClick={discardPreview}>
-              Cancel &amp; Discard
-            </button>
-          </div>
-          <div className={msg.cls}>{msg.text}</div>
         </div>
       )}
 
+      <Msg text={msg.text} tone={msg.tone} />
+      {!msg.text && (
+        <span className="muted">{authUser ? `Each entry is signed off with your email (${authUser}).` : 'Not signed in — seals are saved without a sign-off.'}</span>
+      )}
+
       {log.length > 0 && (
-        <div className="seal-log-list">
-          <div className="q-hint" style={{ marginBottom: 8 }}>
-            Logged this session:
-          </div>
+        <div className="note-log" aria-label="Logged this session">
+          <span className="lbl">Logged this session</span>
           {log.map((s, i) => (
-            <div className="seal-log-item" key={i}>
-              <span className="num">{s.text}</span>
-              <span className="time">{s.time}</span>
+            <div className="between" key={i}>
+              <span className="mono">{s.text}</span>
+              <span className="muted">{s.time}</span>
             </div>
           ))}
         </div>

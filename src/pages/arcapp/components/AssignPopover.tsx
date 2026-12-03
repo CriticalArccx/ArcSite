@@ -64,26 +64,25 @@ export default function AssignPopover({ top, left, teams, itemCount, initial, on
   }
 
   const popover = (
-    <div className="oi-popover" style={{ top, left }} ref={ref}>
-      <div className="oi-popover-title">Assign {itemCount > 1 ? `${itemCount} items` : 'item'} to</div>
-      <div className="wf-check-grid" style={{ marginBottom: 8 }}>
-        <label className="wf-check-row">
-          <input type="radio" name="oi-assign-mode" checked={mode === 'none'} onChange={() => setMode('none')} />
-          Unassigned
-        </label>
-        <label className="wf-check-row">
-          <input type="radio" name="oi-assign-mode" checked={mode === 'team'} onChange={() => setMode('team')} />
-          A team
-        </label>
-        <label className="wf-check-row">
-          <input type="radio" name="oi-assign-mode" checked={mode === 'person'} onChange={() => setMode('person')} />
-          A specific person
-        </label>
+    <div className="ws-pop" style={{ top, left }} ref={ref} role="dialog" aria-label="Assign">
+      <span className="lbl">Assign {itemCount > 1 ? `${itemCount} items` : 'item'} to</span>
+      <div className="seg" role="group" aria-label="Assign to">
+        {(
+          [
+            ['none', 'Unassigned'],
+            ['team', 'Team'],
+            ['person', 'Person'],
+          ] as Array<[AssignMode, string]>
+        ).map(([m, label]) => (
+          <button key={m} type="button" className={'seg-btn' + (mode === m ? ' on' : '')} aria-pressed={mode === m} onClick={() => setMode(m)}>
+            {label}
+          </button>
+        ))}
       </div>
 
       {mode === 'team' && (
-        <select value={teamId} onChange={(e) => setTeamId(e.target.value)}>
-          <option value="">— Select a team —</option>
+        <select className="input" aria-label="Team" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+          <option value="">Select a team</option>
           {teams.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
@@ -95,18 +94,18 @@ export default function AssignPopover({ top, left, teams, itemCount, initial, on
         <PersonSelect users={users} loadingUsers={loadingUsers} value={personEmail} onChange={setPersonEmail} staleName={initial?.name} />
       )}
 
-      {error && <div className="q-hint err">{error}</div>}
+      {error && <span className="ws-err">{error}</span>}
 
-      <div className="oi-popover-actions">
-        <button type="button" className="eq-filter-btn clear" onClick={onClose}>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="btn btn-outline" onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="eq-filter-btn" onClick={apply}>
+        <button type="button" className="btn btn-primary" onClick={apply}>
           Apply
         </button>
       </div>
     </div>
   )
 
-  return createPortal(popover, document.querySelector('.arcapp') ?? document.body)
+  return createPortal(popover, document.querySelector('.as-root') ?? document.body)
 }

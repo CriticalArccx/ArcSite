@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
-import { CheckCircle2 } from 'lucide-react'
 import { useGetRtft } from '../../../lib/api'
 import type { RtftRow } from '../../../lib/api'
 import { hasCapability } from '../../../lib/project'
+import { Notice, Seg } from '../../../arclab/ui'
+import './siteLogging.css'
 
 export type RtftPayload = {
   date: string
@@ -28,17 +29,35 @@ type Props = {
   authUser: string | null
   selectedDate: string
   onSubmit: (payload: RtftPayload) => Promise<void>
+  /** Shows a Cancel button next to Save (the RTFT Tracker's own form). */
+  onCancel?: () => void
 }
 
-const YN = ['', 'Yes', 'No']
+const YES_NO = [
+  { value: 'Yes', label: 'Yes' },
+  { value: 'No', label: 'No' },
+]
 
-export default function RtftSection({ equipment, authUser, selectedDate, onSubmit }: Props) {
+/** A Yes/No question as the design's segmented control: big enough to tap on site, and it can
+ * start unanswered (neither button on) so required questions can't be skipped by accident. */
+function YesNo({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <div className="field">
+      <span className="flabel">{label}</span>
+      <div style={disabled ? { pointerEvents: 'none', opacity: 0.55 } : undefined}>
+        <Seg<string> label={label} options={YES_NO} value={value} onChange={(v) => onChange(v === value ? '' : v)} />
+      </div>
+    </div>
+  )
+}
+
+export default function RtftSection({ equipment, authUser, selectedDate, onSubmit, onCancel }: Props) {
   // Just to denote "this asset already has one" — doesn't block re-submitting (a legitimate
   // re-inspection after a failed one still needs a new entry), so no extra prop plumbing from
   // whichever parent (Activity Drawer or the standalone RTFT Tracker form) is fetched instead.
   const existingFn = useGetRtft()
   useEffect(() => {
-    void existingFn.trigger()
+    existingFn.trigger().result.catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const alreadyLogged = ((existingFn.data as RtftRow[] | undefined) ?? []).some((r) => r.equipment === equipment)
@@ -46,33 +65,37 @@ export default function RtftSection({ equipment, authUser, selectedDate, onSubmi
   const [equipmentType, setEquipmentType] = useState('')
   const [inspector, setInspector] = useState(authUser || '')
   const [ofe, setOfe] = useState(false)
-  const [opsPresent, setOpsPresent] = useState('')
-  const [cxaPresent, setCxaPresent] = useState('')
-  const [gcPresent, setGcPresent] = useState('')
+  const [opsPresent, setOpsPresent] = useState(false)
+  const [cxaPresent, setCxaPresent] = useState(false)
+  const [gcPresent, setGcPresent] = useState(false)
   const [issuesFound, setIssuesFound] = useState('')
   const [corrected, setCorrected] = useState('')
   const [issueDesc, setIssueDesc] = useState('')
   const [enteredBim, setEnteredBim] = useState('')
   const [bimNumber, setBimNumber] = useState('')
   const [l2Pass, setL2Pass] = useState('')
-  const [msg, setMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'q-hint' })
+  const [msg, setMsg] = useState<{ text: string; tone: 'muted' | 'ok' | 'err' }>({ text: '', tone: 'muted' })
   const [busy, setBusy] = useState(false)
 
-  // Reset whenever the asset being logged against changes.
-  useEffect(() => {
+  function resetAnswers() {
     setEquipmentType('')
-    setInspector(authUser || '')
     setOfe(false)
-    setOpsPresent('')
-    setCxaPresent('')
-    setGcPresent('')
+    setOpsPresent(false)
+    setCxaPresent(false)
+    setGcPresent(false)
     setIssuesFound('')
     setCorrected('')
     setIssueDesc('')
     setEnteredBim('')
     setBimNumber('')
     setL2Pass('')
-    setMsg({ text: '', cls: 'q-hint' })
+  }
+
+  // Reset whenever the asset being logged against changes.
+  useEffect(() => {
+    resetAnswers()
+    setInspector(authUser || '')
+    setMsg({ text: '', tone: 'muted' })
   }, [equipment, authUser])
 
   // No sign-in required to submit an RTFT entry yet — the inspector field is still pre-filled
@@ -83,7 +106,7 @@ export default function RtftSection({ equipment, authUser, selectedDate, onSubmi
 
   async function submit() {
     if (!issuesFound || !l2Pass) {
-      setMsg({ text: 'Answer "Were issues found?" and "L2 pass?" before submitting.', cls: 'q-hint err' })
+      setMsg({ text: 'Answer "Issues found?" and "L2 pass?" before saving.', tone: 'err' })
       return
     }
     const payload: RtftPayload = {
@@ -92,9 +115,9 @@ export default function RtftSection({ equipment, authUser, selectedDate, onSubmi
       equipmentType: equipmentType.trim(),
       ofe,
       inspector: inspector.trim(),
-      opsTeamPresent: opsPresent,
-      cxaPresent,
-      gcPresent,
+      opsTeamPresent: opsPresent ? 'Yes' : 'No',
+      cxaPresent: cxaPresent ? 'Yes' : 'No',
+      gcPresent: gcPresent ? 'Yes' : 'No',
       issuesFound,
       correctedImmediately: issuesFound === 'Yes' ? corrected : '',
       issueDescription: issuesFound === 'Yes' ? issueDesc.trim() : '',
@@ -104,169 +127,102 @@ export default function RtftSection({ equipment, authUser, selectedDate, onSubmi
     }
 
     setBusy(true)
-    setMsg({ text: 'Saving RTFT entry…', cls: 'q-hint' })
+    setMsg({ text: 'Saving RTFT entry…', tone: 'muted' })
     try {
       await onSubmit(payload)
-      void existingFn.trigger()
-      setMsg({ text: `Saved RTFT entry for "${equipment}".`, cls: 'q-hint ok' })
-      setEquipmentType('')
-      setOfe(false)
-      setOpsPresent('')
-      setCxaPresent('')
-      setGcPresent('')
-      setIssuesFound('')
-      setCorrected('')
-      setIssueDesc('')
-      setEnteredBim('')
-      setBimNumber('')
-      setL2Pass('')
+      existingFn.trigger().result.catch(() => {})
+      setMsg({ text: `Saved RTFT entry for "${equipment}".`, tone: 'ok' })
+      resetAnswers()
     } catch (err) {
-      setMsg({ text: 'Failed to submit: ' + (err instanceof Error ? err.message : String(err)), cls: 'q-hint err' })
+      setMsg({ text: 'Failed to save: ' + (err instanceof Error ? err.message : String(err)), tone: 'err' })
     } finally {
       setBusy(false)
     }
   }
 
-  const statusText = msg.text || (authUser ? `Signed in as ${authUser}.` : 'Not signed in — entry will save without an inspector signoff unless typed above.')
-
   if (!hasCapability('siteLogging')) {
-    return <div className="q-hint">RTFT logging isn&apos;t available for this project yet.</div>
+    return <p className="muted">RTFT logging isn&apos;t available for this project yet.</p>
   }
 
-  return (
-    <div className="q-block">
-      <label className="q-label">Right the First Time (RTFT)</label>
+  const idp = `rt-${(equipment || 'x').replace(/\W+/g, '-')}`
+  const statusText = msg.text || (authUser ? `Signed off as ${authUser}.` : 'Not signed in — the entry saves without a sign-off.')
+  const statusColor = msg.tone === 'err' ? '#d64545' : msg.tone === 'ok' ? 'var(--lp-ink)' : undefined
 
+  return (
+    <div className="stack sl-form">
       {alreadyLogged && (
-        <div className="q-hint ok" style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-          <CheckCircle2 style={{ width: 14, height: 14, flex: '0 0 auto' }} />
-          An RTFT entry already exists for &quot;{equipment}&quot; — see the RTFT Tracker page.
-          Submitting below adds another one rather than replacing it.
-        </div>
+        <Notice>
+          &quot;{equipment}&quot; already has an RTFT entry. Saving adds another one (for a re-inspection) rather than replacing it.
+        </Notice>
       )}
 
-      <div className="form-field">
-        <label>Equipment</label>
-        <input type="text" value={equipment || ''} disabled />
-      </div>
-
-      <div className="seal-row3" style={{ gridTemplateColumns: '1fr 1fr' }}>
-        <div className="form-field">
-          <label>Equipment type</label>
-          <input
-            type="text"
-            placeholder="e.g. AHU, Switchgear"
-            value={equipmentType}
-            disabled={disabled}
-            onChange={(e) => setEquipmentType(e.target.value)}
-          />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}>
+        <div className="field">
+          <label htmlFor={`${idp}-eq`}>Equipment</label>
+          <input id={`${idp}-eq`} className="input mono" value={equipment || ''} readOnly />
         </div>
-        <div className="form-field">
-          <label>Inspector</label>
-          <input type="text" value={inspector} disabled={disabled} onChange={(e) => setInspector(e.target.value)} />
+        <div className="field">
+          <label htmlFor={`${idp}-type`}>Equipment type</label>
+          <input id={`${idp}-type`} className="input" placeholder="e.g. AHU, Switchgear" value={equipmentType} disabled={disabled} onChange={(e) => setEquipmentType(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${idp}-insp`}>Inspector</label>
+          <input id={`${idp}-insp`} className="input" value={inspector} disabled={disabled} onChange={(e) => setInspector(e.target.value)} />
         </div>
       </div>
 
-      <label className="rtft-checkbox-label">
-        <input type="checkbox" checked={ofe} disabled={disabled} onChange={(e) => setOfe(e.target.checked)} />
-        Owner-Furnished Equipment (OFE)?
+      <div className="field">
+        <span className="flabel">Present</span>
+        <div className="row" style={{ gap: 16 }}>
+          <label className="sl-check">
+            <input type="checkbox" className="chk" checked={opsPresent} disabled={disabled} onChange={(e) => setOpsPresent(e.target.checked)} /> Ops team
+          </label>
+          <label className="sl-check">
+            <input type="checkbox" className="chk" checked={cxaPresent} disabled={disabled} onChange={(e) => setCxaPresent(e.target.checked)} /> CxA
+          </label>
+          <label className="sl-check">
+            <input type="checkbox" className="chk" checked={gcPresent} disabled={disabled} onChange={(e) => setGcPresent(e.target.checked)} /> GC
+          </label>
+        </div>
+      </div>
+      <label className="sl-check">
+        <input type="checkbox" className="chk" checked={ofe} disabled={disabled} onChange={(e) => setOfe(e.target.checked)} /> Owner-furnished equipment (OFE)
       </label>
 
-      <div className="seal-row3">
-        <div className="form-field">
-          <label>Ops team present</label>
-          <select value={opsPresent} disabled={disabled} onChange={(e) => setOpsPresent(e.target.value)}>
-            {YN.map((v) => (
-              <option key={v} value={v}>
-                {v || '—'}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-field">
-          <label>CxA present</label>
-          <select value={cxaPresent} disabled={disabled} onChange={(e) => setCxaPresent(e.target.value)}>
-            {YN.map((v) => (
-              <option key={v} value={v}>
-                {v || '—'}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-field">
-          <label>GC present</label>
-          <select value={gcPresent} disabled={disabled} onChange={(e) => setGcPresent(e.target.value)}>
-            {YN.map((v) => (
-              <option key={v} value={v}>
-                {v || '—'}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <div className="form-field">
-        <label>Were issues found?</label>
-        <select value={issuesFound} disabled={disabled} onChange={(e) => setIssuesFound(e.target.value)}>
-          {YN.map((v) => (
-            <option key={v} value={v}>
-              {v || '—'}
-            </option>
-          ))}
-        </select>
-      </div>
-
+      <YesNo label="Issues found?" value={issuesFound} onChange={setIssuesFound} disabled={disabled} />
       {showIssueFields && (
-        <div className="rtft-issue-fields">
-          <div className="form-field">
-            <label>Were they corrected immediately?</label>
-            <select value={corrected} disabled={disabled} onChange={(e) => setCorrected(e.target.value)}>
-              {YN.map((v) => (
-                <option key={v} value={v}>
-                  {v || '—'}
-                </option>
-              ))}
-            </select>
+        <>
+          <div className="field">
+            <label htmlFor={`${idp}-iss`}>Issues</label>
+            <textarea id={`${idp}-iss`} className="input" style={{ minHeight: 64 }} placeholder="What was found" value={issueDesc} disabled={disabled} onChange={(e) => setIssueDesc(e.target.value)} />
           </div>
-          <div className="form-field">
-            <label>Issue description</label>
-            <textarea value={issueDesc} disabled={disabled} onChange={(e) => setIssueDesc(e.target.value)} />
+          <div className="row" style={{ gap: 24, alignItems: 'flex-start' }}>
+            <YesNo label="Corrected immediately?" value={corrected} onChange={setCorrected} disabled={disabled} />
+            <YesNo label="Entered into BIM?" value={enteredBim} onChange={setEnteredBim} disabled={disabled} />
+            {showBimNumber && (
+              <div className="field" style={{ minWidth: 180 }}>
+                <label htmlFor={`${idp}-bim`}>BIM issue #</label>
+                <input id={`${idp}-bim`} className="input mono" value={bimNumber} disabled={disabled} onChange={(e) => setBimNumber(e.target.value)} />
+              </div>
+            )}
           </div>
-          <div className="form-field">
-            <label>Were they entered into BIM?</label>
-            <select value={enteredBim} disabled={disabled} onChange={(e) => setEnteredBim(e.target.value)}>
-              {YN.map((v) => (
-                <option key={v} value={v}>
-                  {v || '—'}
-                </option>
-              ))}
-            </select>
-          </div>
-          {showBimNumber && (
-            <div className="form-field">
-              <label>BIM issue number</label>
-              <input type="text" value={bimNumber} disabled={disabled} onChange={(e) => setBimNumber(e.target.value)} />
-            </div>
-          )}
-        </div>
+        </>
       )}
+      <YesNo label="L2 pass?" value={l2Pass} onChange={setL2Pass} disabled={disabled} />
 
-      <div className="form-field">
-        <label>L2 pass?</label>
-        <select value={l2Pass} disabled={disabled} onChange={(e) => setL2Pass(e.target.value)}>
-          {YN.map((v) => (
-            <option key={v} value={v}>
-              {v || '—'}
-            </option>
-          ))}
-        </select>
+      <div className="row">
+        <button type="button" className="btn btn-primary" disabled={disabled} onClick={submit}>
+          {busy ? 'Saving…' : 'Save RTFT'}
+        </button>
+        {onCancel && (
+          <button type="button" className="btn btn-outline" disabled={disabled} onClick={onCancel}>
+            Cancel
+          </button>
+        )}
       </div>
-
-      <button className="seal-submit-btn" type="button" disabled={disabled} onClick={submit}>
-        Submit RTFT Entry
-      </button>
-      <div className={msg.cls}>{statusText}</div>
-      <div className="q-hint">Saved to the RTFT records table for this asset.</div>
+      <span className="muted" role={msg.tone === 'err' ? 'alert' : 'status'} style={{ color: statusColor }}>
+        {statusText}
+      </span>
     </div>
   )
 }

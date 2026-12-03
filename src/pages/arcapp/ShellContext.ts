@@ -1,6 +1,7 @@
 import type { ScheduleRow, ScheduleState, Team, TeamMember, Todo, TaskStatus } from './types'
 import type { CxAlloyLinkBase, DefaultAssignee, TaskInput, MilestoneStatusStyles } from '../../lib/api'
 import type { OpenItemsData } from './components/OpenItemsTodoPanel'
+import type { ProjectKey } from '../../lib/project'
 
 /**
  * Passed down via react-router's <Outlet context={...}> from AppShell to whichever page is
@@ -135,4 +136,8 @@ export type ShellContext = {
    * so the Dashboard's "Your To-Dos" widget and the To-Do page's "My Tasks" tab read from the same
    * already-warm data instead of each triggering their own fetch. */
   openItems: OpenItemsData
+
+  /** Projects the signed-in person may open (null = every project). Used by the in-app project
+   * picker (Switch project, /projects). */
+  allowedProjects: ProjectKey[] | null
 }

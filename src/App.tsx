@@ -1,4 +1,3 @@
-import './arcapp.css'
 import './arclab/index.css'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { isSupabaseConfigured } from './lib/supabaseClient'

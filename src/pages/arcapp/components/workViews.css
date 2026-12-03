@@ -1,0 +1,47 @@
+/* Small additions for the To-Do, Deliverables and Activities screens (ArcLab redesign). Colours
+   come from the theme tokens so both the dark (.matte) and light (.lite) themes work. */
+@keyframes ws-spin{to{transform:rotate(360deg)}}
+.as-root .ws-spin svg,.as-root svg.ws-spin{animation:ws-spin .9s linear infinite}
+.as-root .ws-err{color:#d64545;font:430 13px/1.5 'Roboto',sans-serif}
+.as-root .ws-ok{color:var(--lp-ink,#358537);font:430 13px/1.5 'Roboto',sans-serif}
+.matte .ws-ok{color:#8cd48d}
+.matte .ws-err{color:#ee8080}
+
+/* answered marker on activity rows */
+.as-root .ws-dot{display:inline-block;width:8px;height:8px;border-radius:9999px;background:#4ebd4f;margin-right:8px;vertical-align:middle;flex:none}
+
+/* live / syncing / offline pill */
+.as-root .ws-conn{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 10px;border-radius:9999px;font:600 12px/1.5 'Roboto',sans-serif;background:var(--neutrals-lightmode-light-mode-Subtle);color:var(--neutrals-lightmode-light-mode-Textsecondary)}
+.as-root .ws-conn i{width:8px;height:8px;border-radius:9999px;background:currentColor;display:inline-block}
+.as-root .ws-conn.ready{background:#e2f3e8;color:#22663b}
+.as-root .ws-conn.error{background:#fce4e4;color:#a32a2a}
+.matte .ws-conn.ready{background:rgba(78,189,79,.16);color:#8cd48d}
+.matte .ws-conn.error{background:rgba(238,128,128,.14);color:#ee8080}
+
+/* assignment popover */
+.as-root .ws-pop{position:fixed;z-index:90;width:300px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:10px;background:var(--neutrals-lightmode-light-mode-Surface);color:var(--neutrals-lightmode-light-mode-Textprimary);border:1px solid var(--neutrals-lightmode-light-mode-Borderstrong);box-shadow:0 12px 28px rgba(20,23,24,.28)}
+.matte .ws-pop{background:#1c1f21;border-color:#5a5954;color:#f3f2ee}
+
+/* assigned-item rows (Checklist / Issue / NETA items assigned to you) */
+.as-root .ws-item{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--neutrals-lightmode-light-mode-Subtle);min-width:0}
+.as-root .ws-item:first-child{border-top:0}
+.as-root .ws-item a{font:600 14px/1.45 'Roboto',sans-serif;overflow-wrap:anywhere}
+
+/* tcard action buttons and editable title */
+.as-root .ws-tbtn{all:unset;cursor:pointer;text-align:left;font:430 14px/1.45 'Roboto',sans-serif;color:inherit;overflow-wrap:anywhere}
+.as-root .ws-tbtn:hover{text-decoration:underline;text-underline-offset:3px}
+.as-root .ws-tbtn:focus-visible{outline:2px solid #4ebd4f;outline-offset:2px}
+.as-root .tcard.ws-done p,.as-root tr.ws-done td.ws-text{text-decoration:line-through;color:var(--neutrals-lightmode-light-mode-Textsecondary)}
+.as-root .ws-due-late{color:#d64545}
+.matte .ws-due-late{color:#ee8080}
+
+/* stepper used for late hours / CA count */
+.as-root .ws-step{display:flex;align-items:stretch;gap:6px}
+.as-root .ws-step .input{text-align:center;min-width:0}
+.as-root .ws-step .mini-btn{min-width:40px;justify-content:center;font-size:16px}
+
+/* Board / list / details: keep touch targets 44px on tablet */
+@media (max-width:1100px){
+  .as-root .ws-tbtn{min-height:44px;display:inline-flex;align-items:center}
+  .as-root .ws-step .mini-btn{min-height:44px}
+}

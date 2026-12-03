@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Save } from 'lucide-react'
 import { useGetAuthorizedUsersDirectory } from '../../../lib/api'
 import type { PersonOption, DefaultAssignee } from '../../../lib/api'
 import type { Team } from '../types'
 import PersonSelect from './PersonSelect'
+import { Seg } from '../../../arclab/ui'
 
 type Mode = 'none' | 'team' | 'person'
 
@@ -93,25 +93,21 @@ export default function DefaultAssigneePicker({ label, hint, value, teams, canEd
   }
 
   return (
-    <div style={{ marginBottom: 18, maxWidth: 560 }}>
-      <label style={{ display: 'block', marginBottom: 8 }}>{label}</label>
-      <div className="wf-check-grid" style={{ marginBottom: 8 }}>
-        <label className="wf-check-row">
-          <input type="radio" name={`${label}-mode`} checked={mode === 'none'} disabled={disabled} onChange={() => setMode('none')} />
-          No default
-        </label>
-        <label className="wf-check-row">
-          <input type="radio" name={`${label}-mode`} checked={mode === 'team'} disabled={disabled} onChange={() => setMode('team')} />
-          A team
-        </label>
-        <label className="wf-check-row">
-          <input type="radio" name={`${label}-mode`} checked={mode === 'person'} disabled={disabled} onChange={() => setMode('person')} />
-          A specific person
-        </label>
-      </div>
+    <div className="field">
+      <span className="flabel">{label}</span>
+      <Seg<Mode>
+        label={label}
+        options={[
+          { value: 'none', label: 'No default' },
+          { value: 'team', label: 'A team' },
+          { value: 'person', label: 'A person' },
+        ]}
+        value={mode}
+        onChange={(m) => !disabled && setMode(m)}
+      />
       {mode === 'team' && (
-        <select value={teamId} disabled={disabled} onChange={(e) => setTeamId(e.target.value)} style={{ marginBottom: 8 }}>
-          <option value="">— Select a team —</option>
+        <select className="input" aria-label={`${label} team`} value={teamId} disabled={disabled} onChange={(e) => setTeamId(e.target.value)}>
+          <option value="">Select a team</option>
           {teams.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
@@ -120,11 +116,11 @@ export default function DefaultAssigneePicker({ label, hint, value, teams, canEd
         </select>
       )}
       {mode === 'person' && (
-        <div style={{ marginBottom: 8 }}>
+        <div>
           {usersFn.error && (
             <div className="q-hint err">
               Couldn&apos;t load authorized users ({usersFn.error}).{' '}
-              <button className="retry-btn" onClick={() => void usersFn.trigger()}>
+              <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={() => void usersFn.trigger()}>
                 Retry
               </button>
             </div>
@@ -132,19 +128,16 @@ export default function DefaultAssigneePicker({ label, hint, value, teams, canEd
           <PersonSelect users={users} loadingUsers={usersFn.loading || !usersFn.data} value={personEmail} onChange={pickPerson} disabled={disabled} staleName={value.name} />
         </div>
       )}
-      <button
-        className="seal-submit-btn"
-        type="button"
-        style={{ maxWidth: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 6 }}
-        disabled={disabled || !dirty}
-        onClick={save}
-      >
-        <Save style={{ width: 15, height: 15 }} />
-        Save
-      </button>
-      <div className="q-hint">{hint}</div>
-      {msg.text && <div className={msg.cls}>{msg.text}</div>}
-      {!canEdit && !msg.text && <div className="q-hint">Only admins can change settings.</div>}
+      {canEdit && (
+        <div>
+          <button className="btn btn-primary" type="button" disabled={disabled || !dirty} onClick={save}>
+            Save
+          </button>
+        </div>
+      )}
+      <span className="muted">{hint}</span>
+      {msg.text && <span className={msg.cls}>{msg.text}</span>}
+      {!canEdit && !msg.text && <span className="muted">Only admins can change settings.</span>}
     </div>
   )
 }
