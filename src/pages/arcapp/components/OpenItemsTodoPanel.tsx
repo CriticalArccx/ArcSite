@@ -14,6 +14,7 @@ import type { ChecklistRow, CxAlloyLinkBase, DefaultAssignee, IssueRow, ItemAssi
 import type { ShellContext } from '../ShellContext'
 import type { Team } from '../types'
 import { isTodoMine, todoAssignmentLabel } from '../utils'
+import { Icon } from '../../../arclab/ui'
 import AssignPopover from './AssignPopover'
 import type { AssignResult } from './AssignPopover'
 
@@ -109,7 +110,7 @@ export function MyItemRow({ entry, teams, onAssign }: { entry: MyItemEntry; team
   function openRowAssign(e: React.MouseEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
     let left = rect.left
-    if (left + 260 > window.innerWidth) left = window.innerWidth - 270
+    if (left + 310 > window.innerWidth) left = Math.max(12, window.innerWidth - 312)
     const a = entry.assignment
     setPopover({
       top: rect.bottom + 6,
@@ -134,18 +135,19 @@ export function MyItemRow({ entry, teams, onAssign }: { entry: MyItemEntry; team
   }
 
   return (
-    <div className="oi-row">
-      <div className="oi-main">
-        <a className="oi-title" href={entry.item.link} target="_blank" rel="noreferrer">
+    <div className="ws-item">
+      <div className="stack-s" style={{ gap: 4, flex: 1, minWidth: 0 }}>
+        <a href={entry.item.link} target="_blank" rel="noreferrer">
           {entry.item.title}
         </a>
-        <div className="oi-meta">
-          <span className="tag norm">{entry.typeLabel}</span>
-          {entry.item.subtitle && <span>{entry.item.subtitle}</span>}
-          {entry.item.status && <span className="tag norm">{entry.item.status}</span>}
+        <div className="row" style={{ gap: 6 }}>
+          <span className="chip">{entry.typeLabel}</span>
+          {entry.item.status && <span className="tag">{entry.item.status}</span>}
+          {entry.item.subtitle && <span className="muted">{entry.item.subtitle}</span>}
         </div>
       </div>
-      <button type="button" className="oi-assign-chip" disabled={busy} onClick={openRowAssign}>
+      <button type="button" className="mini-btn" disabled={busy} onClick={openRowAssign} title="Reassign">
+        <Icon name="users" size={14} />
         {todoAssignmentLabel(entry.assignment, teams) || 'Reassign'}
       </button>
       {popover && (
@@ -172,22 +174,22 @@ export function MyItemRow({ entry, teams, onAssign }: { entry: MyItemEntry; team
  */
 export function MySummaryCard({ entry, onView }: { entry: MySummaryEntry; onView: (itemType: ItemType) => void }) {
   return (
-    <div className="oi-row">
-      <div className="oi-main">
-        <button
-          type="button"
-          className="oi-title"
-          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
-          onClick={() => onView(entry.itemType)}
-        >
-          {entry.title}
-        </button>
-        <div className="oi-meta">
-          <span className="tag norm">{entry.count.toLocaleString()} open</span>
-        </div>
-      </div>
-    </div>
+    <button type="button" className="prompt-card" onClick={() => onView(entry.itemType)}>
+      <span className="stack-s" style={{ gap: 0 }}>
+        <b style={{ fontWeight: 600, fontSize: 14 }}>{SUMMARY_LABEL[entry.itemType]}</b>
+        <span className="muted">need to be reviewed</span>
+      </span>
+      <span className="n">{entry.count.toLocaleString()}</span>
+    </button>
   )
+}
+
+/** Short prompt-card labels, as in the design's review prompts. */
+export const SUMMARY_LABEL: Record<ItemType, string> = {
+  checklist: 'Checklists',
+  issue: 'Issues',
+  neta_submission: 'NETA submissions',
+  neta_returned: 'NETA returned files',
 }
 
 export type OpenItemsDataInput = Pick<

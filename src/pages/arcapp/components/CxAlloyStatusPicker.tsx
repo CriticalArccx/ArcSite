@@ -16,15 +16,13 @@ type Props = {
 }
 
 /**
- * Multi-select sourced live from the "CxAlloy Settings" tab of the STY4A API Database sheet,
- * instead of a free-text comma-separated field. Replaces what used to be a plain <Field> input
- * whose "available options" hint was just hardcoded text.
+ * Status chips sourced live from the "CxAlloy Settings" tab of the project's API Database sheet
+ * (the redesign's "Statuses that count as ready" chips + Add). Each selected status is a chip an
+ * admin can remove; "Add a status" offers the rest of the live list.
  *
  * The live CxAlloy Settings list doesn't always match the status names actually used in the
- * Checklists/Issues data today (a real mismatch found while building this — e.g. Issue Priority
- * says "P0 - Critical" etc. there but issues are currently labeled Low/Moderate/High) — so any
- * currently-selected value that ISN'T in the live list is still shown and still selected, just
- * flagged, rather than silently dropped.
+ * Checklists/Issues data today, so any currently-selected value that ISN'T in the live list is
+ * still shown and still selected, just flagged, rather than silently dropped.
  */
 export default function CxAlloyStatusPicker({ label, hint, column, value, canEdit, loading, onSave }: Props) {
   const available = hasCapability('cxAlloyActions')
@@ -39,19 +37,18 @@ export default function CxAlloyStatusPicker({ label, hint, column, value, canEdi
 
   if (!available) {
     return (
-      <div style={{ marginBottom: 22, maxWidth: 560 }}>
-        <label style={{ display: 'block', marginBottom: 8 }}>{label}</label>
-        <div className="q-hint">Not available — this project's Apps Script doesn't have the ArcSite getCxAlloySettings action added yet.</div>
+      <div className="field">
+        <span className="flabel">{label}</span>
+        <span className="muted">Not available — this project's Apps Script doesn't have the ArcSite getCxAlloySettings action added yet.</span>
       </div>
     )
   }
 
   const options = (fn.data as CxAlloySettingsData | undefined)?.[column] ?? []
-  const stale = value.filter((v) => !options.includes(v))
+  const unselected = options.filter((o) => !value.includes(o))
   const disabled = !canEdit || loading || saving
 
-  async function toggle(name: string, checked: boolean) {
-    const next = checked ? [...value, name] : value.filter((v) => v !== name)
+  async function save(next: string[]) {
     setSaving(true)
     setError('')
     try {
@@ -64,39 +61,59 @@ export default function CxAlloyStatusPicker({ label, hint, column, value, canEdi
   }
 
   return (
-    <div style={{ marginBottom: 22, maxWidth: 560 }}>
-      <label style={{ display: 'block', marginBottom: 8 }}>{label}</label>
-
-      {fn.loading && <div className="q-hint">Loading statuses from CxAlloy Settings…</div>}
+    <div className="field">
+      <span className="flabel">{label}</span>
+      <div className="row" style={{ gap: 6 }}>
+        {value.length === 0 && <span className="muted">None selected.</span>}
+        {value.map((name) => {
+          const stale = fn.data ? !options.includes(name) : false
+          return (
+            <span key={name} className="chip" title={stale ? 'Selected, but not currently in the CxAlloy Settings list' : undefined} style={{ gap: 2 }}>
+              {name}
+              {stale && <span style={{ fontWeight: 430, opacity: 0.8 }}>&nbsp;(not in CxAlloy)</span>}
+              {canEdit && (
+                <button type="button" className="wf-remove" aria-label={`Remove ${name}`} disabled={disabled} onClick={() => void save(value.filter((v) => v !== name))}>
+                  ×
+                </button>
+              )}
+            </span>
+          )
+        })}
+        {canEdit && fn.data && unselected.length > 0 && (
+          <>
+            <label className="dd-sr" htmlFor={`add-${column}`}>
+              Add a status
+            </label>
+            <select
+              id={`add-${column}`}
+              className="input"
+              style={{ width: 'auto', minHeight: 32, fontSize: 13 }}
+              value=""
+              disabled={disabled}
+              onChange={(e) => e.target.value && void save([...value, e.target.value])}
+            >
+              <option value="">+ Add a status</option>
+              {unselected.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+      </div>
+      {fn.loading && <span className="muted">Loading statuses from CxAlloy Settings…</span>}
       {fn.error && (
-        <div className="q-hint err">
+        <span className="q-hint err" style={{ marginTop: 0 }}>
           Couldn&apos;t load CxAlloy Settings ({fn.error}).{' '}
-          <button className="retry-btn" onClick={() => void fn.trigger()}>
+          <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={() => void fn.trigger()}>
             Retry
           </button>
-        </div>
+        </span>
       )}
-
-      {fn.data && (
-        <div className="wf-check-grid">
-          {options.map((name) => (
-            <label key={name} className="wf-check-row">
-              <input type="checkbox" checked={value.includes(name)} disabled={disabled} onChange={(e) => toggle(name, e.target.checked)} />
-              {name}
-            </label>
-          ))}
-          {stale.map((name) => (
-            <label key={name} className="wf-check-row" title="Selected, but not currently in the CxAlloy Settings list">
-              <input type="checkbox" checked disabled={disabled} onChange={(e) => toggle(name, e.target.checked)} />
-              {name} <span className="wf-tag-disabled">not in CxAlloy Settings</span>
-            </label>
-          ))}
-        </div>
-      )}
-
-      <div className="q-hint">{hint}</div>
-      {error && <div className="q-hint err">{error}</div>}
-      {!canEdit && <div className="q-hint">Only admins can change settings.</div>}
+      <span className="muted">{hint}</span>
+      {error && <span className="q-hint err">{error}</span>}
+      {!canEdit && <span className="muted">Only admins can change settings.</span>}
     </div>
   )
 }

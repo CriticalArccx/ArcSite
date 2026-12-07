@@ -1,7 +1,7 @@
-import { useState, type CSSProperties } from 'react'
-import { Plus, X } from 'lucide-react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { useSaveEquipmentTrackerSettings } from '../../../lib/api'
 import type { EqPhaseRule, EqStatusColor, EquipmentTrackerConfig } from '../../../lib/api'
+import { Icon, Notice } from '../../../arclab/ui'
 import FullscreenOverlay from './FullscreenOverlay'
 
 type ListKey =
@@ -14,6 +14,17 @@ type ListKey =
   | 'issueClosedStatuses'
   | 'gatingIssues'
   | 'nonGatingIssues'
+
+const COLOR_INPUT: CSSProperties = {
+  width: 40,
+  height: 36,
+  padding: 2,
+  cursor: 'pointer',
+  border: '1px solid var(--neutrals-lightmode-light-mode-Borderstrong)',
+  borderRadius: 6,
+  background: 'transparent',
+  flex: 'none',
+}
 
 function StatusColorListEditor({
   label,
@@ -34,112 +45,94 @@ function StatusColorListEditor({
   }
 
   return (
-    <div style={{ marginBottom: 16 }}>
-      <p className="wf-subtitle" style={{ fontSize: 12 }}>
-        {label}
-      </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
-        {items.map((it, i) => (
-          <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input
-              type="text"
-              placeholder="Status text…"
-              value={it.name}
-              onChange={(e) => updateAt(i, { name: e.target.value })}
-              style={{
-                flex: 1,
-                background: 'var(--bg-elev-2)',
-                border: '1px solid var(--border-strong)',
-                borderRadius: 6,
-                color: 'var(--text)',
-                fontSize: 12.5,
-                padding: '6px 8px',
-              }}
-            />
-            <input type="color" value={it.color} onChange={(e) => updateAt(i, { color: e.target.value })} style={{ width: 34, height: 30, padding: 2, cursor: 'pointer' }} />
-            <button type="button" className="wf-remove" onClick={() => removeAt(i)} title="Remove">
-              <X style={{ width: 13, height: 13 }} />
-            </button>
-          </div>
-        ))}
-      </div>
+    <div className="stack-s" style={{ marginBottom: 12 }}>
+      <span className="flabel">{label}</span>
+      {items.map((it, i) => (
+        <div key={i} className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+          <input
+            type="text"
+            className="input"
+            placeholder="Status text…"
+            value={it.name}
+            onChange={(e) => updateAt(i, { name: e.target.value })}
+            aria-label={`${label} status ${i + 1}`}
+          />
+          <input type="color" value={it.color} onChange={(e) => updateAt(i, { color: e.target.value })} style={COLOR_INPUT} aria-label={`${label} status ${i + 1} color`} />
+          <button type="button" className="icon-btn" onClick={() => removeAt(i)} title="Remove" aria-label="Remove status">
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      ))}
       <button
         type="button"
-        className="wf-btn"
-        style={{ display: 'flex', alignItems: 'center', gap: 5 }}
+        className="btn btn-secondary"
+        style={{ alignSelf: 'flex-start', minHeight: 36 }}
         onClick={() => onChange([...items, { name: '', color: defaultColor }])}
       >
-        <Plus style={{ width: 12, height: 12 }} /> Add Status
+        <Icon name="plus" size={16} /> Add status
       </button>
     </div>
   )
 }
 
-const RULE_INPUT_STYLE: CSSProperties = { width: '100%', minWidth: 70 }
+const RULE_INPUT_STYLE: CSSProperties = { width: '100%', minWidth: 80, minHeight: 36, padding: '0 8px', fontSize: 13 }
 
 function PhaseRuleRow({ rule, onChange, onRemove }: { rule: EqPhaseRule; onChange: (next: EqPhaseRule) => void; onRemove: () => void }) {
   const active = rule.active !== false && rule.active !== 'false' && rule.active !== 'FALSE'
   const incChk = rule.includeOpenCHKs === true || String(rule.includeOpenCHKs).toLowerCase() === 'true'
   const incGateIss = rule.includeOpenGatingIssues === true || String(rule.includeOpenGatingIssues).toLowerCase() === 'true'
 
+  const text = (key: keyof EqPhaseRule, placeholder: string, title?: string) => (
+    <td>
+      <input
+        type="text"
+        className="input"
+        placeholder={placeholder}
+        title={title}
+        value={(rule[key] as string | undefined) || ''}
+        onChange={(e) => onChange({ ...rule, [key]: e.target.value })}
+        style={RULE_INPUT_STYLE}
+      />
+    </td>
+  )
+
   return (
     <tr>
       <td style={{ textAlign: 'center' }}>
-        <input type="checkbox" checked={active} onChange={(e) => onChange({ ...rule, active: e.target.checked })} />
+        <input type="checkbox" className="chk" aria-label="Active" checked={active} onChange={(e) => onChange({ ...rule, active: e.target.checked })} />
       </td>
-      <td className="seal-preview-cell">
-        <select value={rule.phase || 'L2'} onChange={(e) => onChange({ ...rule, phase: e.target.value })} style={RULE_INPUT_STYLE}>
+      <td>
+        <select className="input" value={rule.phase || 'L2'} onChange={(e) => onChange({ ...rule, phase: e.target.value })} style={RULE_INPUT_STYLE} aria-label="Phase">
           <option value="L2">L2</option>
           <option value="L3">L3</option>
           <option value="L4">L4</option>
         </select>
       </td>
-      <td className="seal-preview-cell">
-        <input type="text" placeholder="e.g. Complete" value={rule.prevStatus || ''} onChange={(e) => onChange({ ...rule, prevStatus: e.target.value })} style={RULE_INPUT_STYLE} />
-      </td>
-      <td className="seal-preview-cell">
-        <input type="text" placeholder="e.g. <=0" value={rule.maxGate || ''} onChange={(e) => onChange({ ...rule, maxGate: e.target.value })} style={RULE_INPUT_STYLE} />
-      </td>
-      <td className="seal-preview-cell">
-        <input type="text" placeholder="e.g. >0" value={rule.maxSupport || ''} onChange={(e) => onChange({ ...rule, maxSupport: e.target.value })} style={RULE_INPUT_STYLE} />
-      </td>
-      <td className="seal-preview-cell">
-        <input
-          type="text"
-          placeholder="e.g. =0"
-          title="Max closed checklists waiting for Cx Approval"
-          value={rule.maxSupportPendingCx || ''}
-          onChange={(e) => onChange({ ...rule, maxSupportPendingCx: e.target.value })}
-          style={RULE_INPUT_STYLE}
-        />
-      </td>
-      <td className="seal-preview-cell">
-        <input type="text" placeholder="=0" value={rule.maxGatingIssues || ''} onChange={(e) => onChange({ ...rule, maxGatingIssues: e.target.value })} style={RULE_INPUT_STYLE} />
-      </td>
-      <td className="seal-preview-cell">
-        <input
-          type="text"
-          placeholder="<=5"
-          value={rule.maxNonGatingIssues || ''}
-          onChange={(e) => onChange({ ...rule, maxNonGatingIssues: e.target.value })}
-          style={RULE_INPUT_STYLE}
-        />
-      </td>
-      <td className="seal-preview-cell">
-        <input type="text" placeholder="Result" value={rule.resultingStatus || ''} onChange={(e) => onChange({ ...rule, resultingStatus: e.target.value })} style={RULE_INPUT_STYLE} />
+      {text('prevStatus', 'e.g. Complete')}
+      {text('maxGate', 'e.g. <=0')}
+      {text('maxSupport', 'e.g. >0')}
+      {text('maxSupportPendingCx', 'e.g. =0', 'Max closed checklists waiting for Cx Approval')}
+      {text('maxGatingIssues', '=0')}
+      {text('maxNonGatingIssues', '<=5')}
+      {text('resultingStatus', 'Result')}
+      <td style={{ textAlign: 'center' }}>
+        <input type="checkbox" className="chk" aria-label="Include open CHKs" checked={incChk} onChange={(e) => onChange({ ...rule, includeOpenCHKs: e.target.checked })} />
       </td>
       <td style={{ textAlign: 'center' }}>
-        <input type="checkbox" checked={incChk} onChange={(e) => onChange({ ...rule, includeOpenCHKs: e.target.checked })} />
-      </td>
-      <td style={{ textAlign: 'center' }}>
-        <input type="checkbox" checked={incGateIss} onChange={(e) => onChange({ ...rule, includeOpenGatingIssues: e.target.checked })} />
+        <input
+          type="checkbox"
+          className="chk"
+          aria-label="Include open gating issues"
+          checked={incGateIss}
+          onChange={(e) => onChange({ ...rule, includeOpenGatingIssues: e.target.checked })}
+        />
       </td>
       <td>
-        <input type="color" value={rule.color || '#e0e0e0'} onChange={(e) => onChange({ ...rule, color: e.target.value })} style={{ width: 34, height: 30, padding: 2, cursor: 'pointer' }} />
+        <input type="color" value={rule.color || '#e0e0e0'} onChange={(e) => onChange({ ...rule, color: e.target.value })} style={COLOR_INPUT} aria-label="Rule color" />
       </td>
       <td>
-        <button type="button" className="wf-btn danger" style={{ padding: '4px 8px' }} onClick={onRemove}>
-          <X style={{ width: 13, height: 13 }} />
+        <button type="button" className="icon-btn" onClick={onRemove} aria-label="Remove rule" title="Remove rule">
+          <Icon name="trash" size={16} />
         </button>
       </td>
     </tr>
@@ -163,9 +156,40 @@ const DEFAULT_PHASE_RULE: EqPhaseRule = {
 
 function headerField(label: string, value: string, onChange: (v: string) => void, placeholder?: string) {
   return (
-    <div className="form-field" style={{ marginBottom: 0 }}>
+    <div className="field">
       <label>{label}</label>
-      <input type="text" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+      <input type="text" className="input" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  )
+}
+
+function CheckRow({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+  return (
+    <label className="row" style={{ gap: 8, minHeight: 36, fontSize: 14, cursor: 'pointer', flexWrap: 'nowrap' }}>
+      <input type="checkbox" className="chk" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      {children}
+    </label>
+  )
+}
+
+function PhaseSetup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="surface stack-s" style={{ padding: 16 }}>
+      <h4 className="h3" style={{ fontSize: 14 }}>
+        {title}
+      </h4>
+      {children}
+    </div>
+  )
+}
+
+function ListGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h4 className="lbl" style={{ margin: '0 0 8px' }}>
+        {title}
+      </h4>
+      {children}
     </div>
   )
 }
@@ -174,18 +198,21 @@ function headerField(label: string, value: string, onChange: (v: string) => void
  * System Config + Phase Rules Engine — LaunchPad's "Settings" modal, ported in full (added
  * 2026-10-29; see the Equipment Status Tracker section in api.ts for why Phase Rules specifically
  * need the Apps Script round trip this makes on save, not just a Supabase write). Field-for-field
- * match of LaunchPad's modal content; restyled to ArcSite's dark theme like the rest of this page.
+ * match of LaunchPad's modal content, in the ArcLab redesign's modal and form styles.
  */
 export default function EquipmentTrackerSettingsModal({
   config,
   phaseRules,
   scriptUrlSet,
+  onOpenScriptSetting,
   onClose,
   onSaved,
 }: {
   config: EquipmentTrackerConfig
   phaseRules: EqPhaseRule[]
   scriptUrlSet: boolean
+  /** Closes this modal and opens the page's module settings, where the script URL is set. */
+  onOpenScriptSetting?: () => void
   onClose: () => void
   onSaved: () => void
 }) {
@@ -220,8 +247,9 @@ export default function EquipmentTrackerSettingsModal({
     try {
       const result = await saveFn.trigger({ config: draft, phaseRules: rules }).result
       if (!result.syncedToSheet && rules.length > 0) {
+        onSaved()
         setNotice(
-          'Config saved. Phase Rules were NOT synced to the Sheet — set the Equipment Tracker Apps Script URL in Settings first, or rule edits here won\'t actually take effect and may be overwritten by the next sync.',
+          "Config saved. Phase Rules were NOT synced to the Sheet — set the Equipment Tracker Apps Script URL in this page's module settings first, or rule edits here won't actually take effect and may be overwritten by the next sync.",
         )
       } else {
         onSaved()
@@ -234,161 +262,154 @@ export default function EquipmentTrackerSettingsModal({
     }
   }
 
+  const h = draft.customHeaders
+
   return (
-    <FullscreenOverlay title="Equipment Tracker — System Config" onClose={onClose}>
+    <FullscreenOverlay title="Equipment Tracker — System config" onClose={onClose}>
       {!scriptUrlSet && (
-        <div className="q-hint" style={{ marginBottom: 16 }}>
-          No Equipment Tracker Apps Script URL is set yet — Phase Rules below will save to Supabase
-          display config but won&apos;t sync to the Sheet (where rule evaluation actually happens)
-          until one is set in this page&apos;s own Settings drawer. Everything else on this page
-          (phase names/toggles, status colors) works fine regardless.
-        </div>
+        <Notice warn>
+          No Equipment Tracker Apps Script URL is set yet — Phase Rules below will save to Supabase display config but won&apos;t sync to the Sheet (where rule
+          evaluation actually happens) until one is set in this page&apos;s module settings. Everything else here (phase names/toggles, status colors) works
+          regardless.
+          {onOpenScriptSetting && (
+            <>
+              {' '}
+              <button type="button" className="link-btn" onClick={onOpenScriptSetting}>
+                Set the script URL
+              </button>
+            </>
+          )}
+        </Notice>
       )}
 
-      <p className="wf-subtitle" style={{ marginTop: 0 }}>
-        Global
-      </p>
-      <div className="seal-row3" style={{ gridTemplateColumns: '1fr 2fr', marginBottom: 18 }}>
-        <div className="form-field" style={{ marginBottom: 0 }}>
-          <label>Fallback Color</label>
-          <input type="color" value={draft.fallbackColor} onChange={(e) => patch({ fallbackColor: e.target.value })} style={{ width: 44, height: 36, padding: 2, cursor: 'pointer' }} />
-        </div>
-        {headerField('Area Header Prefix', draft.customHeaders.areaPrefix, (v) => patchHeaders({ areaPrefix: v }), 'e.g. Area')}
-      </div>
-
-      <p className="wf-subtitle">Phase Setup &amp; Toggles</p>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginBottom: 18 }}>
-        <div>
-          <p className="q-hint" style={{ fontWeight: 600, color: 'var(--text)', marginBottom: 8 }}>
-            Phase 1 (L2)
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {headerField('Phase Name', draft.customHeaders.l2Phase, (v) => patchHeaders({ l2Phase: v }))}
-            {headerField('Gate Header', draft.customHeaders.l2Gate, (v) => patchHeaders({ l2Gate: v }))}
-            {headerField('Status Header', draft.customHeaders.l2Status, (v) => patchHeaders({ l2Status: v }))}
-            <label className="wf-check-row">
-              <input type="checkbox" checked={draft.showL2Gate} onChange={(e) => patch({ showL2Gate: e.target.checked })} /> Show Gate Column
-            </label>
-            <label className="wf-check-row">
-              <input type="checkbox" checked={draft.showL2Supp} onChange={(e) => patch({ showL2Supp: e.target.checked })} /> Enable Support CLs
-            </label>
+      <section className="stack-s">
+        <h3 className="h3">Global</h3>
+        <div className="as-grid3">
+          <div className="field">
+            <label htmlFor="eq-fallback">Fallback color</label>
+            <input id="eq-fallback" type="color" value={draft.fallbackColor} onChange={(e) => patch({ fallbackColor: e.target.value })} style={{ ...COLOR_INPUT, width: 56 }} />
           </div>
+          {headerField('Area header prefix', h.areaPrefix, (v) => patchHeaders({ areaPrefix: v }), 'e.g. Area')}
         </div>
-        <div>
-          <p className="q-hint" style={{ fontWeight: 600, color: 'var(--text)', marginBottom: 8 }}>
-            Phase 2 (L3)
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {headerField('Phase Name', draft.customHeaders.l3Phase, (v) => patchHeaders({ l3Phase: v }))}
-            {headerField('Gate Header', draft.customHeaders.l3Gate, (v) => patchHeaders({ l3Gate: v }))}
-            {headerField('Status Header', draft.customHeaders.l3Status, (v) => patchHeaders({ l3Status: v }))}
-            <label className="wf-check-row">
-              <input type="checkbox" checked={draft.showL3Gate} onChange={(e) => patch({ showL3Gate: e.target.checked })} /> Show Gate Column
-            </label>
-            <label className="wf-check-row">
-              <input type="checkbox" checked={draft.showL3Supp} onChange={(e) => patch({ showL3Supp: e.target.checked })} /> Enable Support CLs
-            </label>
-          </div>
-        </div>
-        <div>
-          <p className="q-hint" style={{ fontWeight: 600, color: 'var(--text)', marginBottom: 8 }}>
-            Phase 3 (L4)
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {headerField('Phase Name', draft.customHeaders.l4Phase, (v) => patchHeaders({ l4Phase: v }))}
-            {headerField('Gate Header', draft.customHeaders.l4Gate, (v) => patchHeaders({ l4Gate: v }))}
-            {headerField('Status Header', draft.customHeaders.l4Status, (v) => patchHeaders({ l4Status: v }))}
-            <label className="wf-check-row">
-              <input type="checkbox" checked={draft.showL4Gate} onChange={(e) => patch({ showL4Gate: e.target.checked })} /> Show Gate Column
-            </label>
-            <label className="wf-check-row">
-              <input type="checkbox" checked={draft.showL4Supp} onChange={(e) => patch({ showL4Supp: e.target.checked })} /> Enable Support CLs
-            </label>
-          </div>
-        </div>
-        <div>
-          <p className="q-hint" style={{ fontWeight: 600, color: 'var(--text)', marginBottom: 8 }}>
-            Global Issues
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {headerField('Phase Name', draft.customHeaders.issPhase, (v) => patchHeaders({ issPhase: v }))}
-            {headerField('Status Header', draft.customHeaders.issStatus, (v) => patchHeaders({ issStatus: v }))}
-          </div>
-        </div>
-      </div>
+      </section>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 20, marginBottom: 18 }}>
-        <div>
-          <p className="wf-subtitle">Checklists (L2 &amp; L3)</p>
-          <StatusColorListEditor label="Active / Open" items={draft.openStatuses} defaultColor="#fff9c4" onChange={(v) => setList('openStatuses', v)} />
-          <StatusColorListEditor label="Completed / Closed" items={draft.closedStatuses} defaultColor="#c8e6c9" onChange={(v) => setList('closedStatuses', v)} />
-          <StatusColorListEditor label="Cx Complete" items={draft.cxCompleteStatuses} defaultColor="#81c784" onChange={(v) => setList('cxCompleteStatuses', v)} />
+      <section className="stack-s">
+        <h3 className="h3">Phase setup &amp; toggles</h3>
+        <div className="as-grid4">
+          <PhaseSetup title="Phase 1 (L2)">
+            {headerField('Phase name', h.l2Phase, (v) => patchHeaders({ l2Phase: v }))}
+            {headerField('Gate header', h.l2Gate, (v) => patchHeaders({ l2Gate: v }))}
+            {headerField('Status header', h.l2Status, (v) => patchHeaders({ l2Status: v }))}
+            <CheckRow checked={draft.showL2Gate} onChange={(v) => patch({ showL2Gate: v })}>
+              Show gate column
+            </CheckRow>
+            <CheckRow checked={draft.showL2Supp} onChange={(v) => patch({ showL2Supp: v })}>
+              Enable support CLs
+            </CheckRow>
+          </PhaseSetup>
+          <PhaseSetup title="Phase 2 (L3)">
+            {headerField('Phase name', h.l3Phase, (v) => patchHeaders({ l3Phase: v }))}
+            {headerField('Gate header', h.l3Gate, (v) => patchHeaders({ l3Gate: v }))}
+            {headerField('Status header', h.l3Status, (v) => patchHeaders({ l3Status: v }))}
+            <CheckRow checked={draft.showL3Gate} onChange={(v) => patch({ showL3Gate: v })}>
+              Show gate column
+            </CheckRow>
+            <CheckRow checked={draft.showL3Supp} onChange={(v) => patch({ showL3Supp: v })}>
+              Enable support CLs
+            </CheckRow>
+          </PhaseSetup>
+          <PhaseSetup title="Phase 3 (L4)">
+            {headerField('Phase name', h.l4Phase, (v) => patchHeaders({ l4Phase: v }))}
+            {headerField('Gate header', h.l4Gate, (v) => patchHeaders({ l4Gate: v }))}
+            {headerField('Status header', h.l4Status, (v) => patchHeaders({ l4Status: v }))}
+            <CheckRow checked={draft.showL4Gate} onChange={(v) => patch({ showL4Gate: v })}>
+              Show gate column
+            </CheckRow>
+            <CheckRow checked={draft.showL4Supp} onChange={(v) => patch({ showL4Supp: v })}>
+              Enable support CLs
+            </CheckRow>
+          </PhaseSetup>
+          <PhaseSetup title="Global issues">
+            {headerField('Phase name', h.issPhase, (v) => patchHeaders({ issPhase: v }))}
+            {headerField('Status header', h.issStatus, (v) => patchHeaders({ issStatus: v }))}
+          </PhaseSetup>
         </div>
-        <div>
-          <p className="wf-subtitle">Tests (L4)</p>
-          <StatusColorListEditor label="Active / Open" items={draft.testOpenStatuses} defaultColor="#fff9c4" onChange={(v) => setList('testOpenStatuses', v)} />
-          <StatusColorListEditor label="Completed / Closed" items={draft.testClosedStatuses} defaultColor="#c8e6c9" onChange={(v) => setList('testClosedStatuses', v)} />
-        </div>
-        <div>
-          <p className="wf-subtitle">Global Issues</p>
-          <StatusColorListEditor label="Active / Open" items={draft.issueOpenStatuses} defaultColor="#ffcdd2" onChange={(v) => setList('issueOpenStatuses', v)} />
-          <StatusColorListEditor label="Completed / Closed" items={draft.issueClosedStatuses} defaultColor="#c8e6c9" onChange={(v) => setList('issueClosedStatuses', v)} />
-        </div>
-        <div>
-          <p className="wf-subtitle">Issue Severities</p>
-          <StatusColorListEditor label="Gating Issues" items={draft.gatingIssues} defaultColor="#ffcdd2" onChange={(v) => setList('gatingIssues', v)} />
-          <StatusColorListEditor label="Non-Gating Issues" items={draft.nonGatingIssues} defaultColor="#fff9c4" onChange={(v) => setList('nonGatingIssues', v)} />
-        </div>
-      </div>
+      </section>
 
-      <p className="wf-subtitle">Phase Rules Engine</p>
-      <div style={{ overflowX: 'auto', marginBottom: 10 }}>
-        <table className="sched">
-          <thead>
-            <tr>
-              <th>Active?</th>
-              <th>Phase</th>
-              <th>Req. Prev Status</th>
-              <th title="Max Gate CL Open">Max Gate</th>
-              <th title="Max Support CL Open">Max Supp</th>
-              <th title="Max Support CL Closed but NOT Cx Complete">Max Supp Pend. Cx</th>
-              <th title="Max Gating Issues Open">Max Gate Iss.</th>
-              <th title="Max Non-Gating Issues Open">Max Non-Gate Iss.</th>
-              <th>Result Status</th>
-              <th title="Include Open CHKs Per Phase">Inc. Open CHKs</th>
-              <th title="Include Open Gating Issues">Inc. Gate Iss.</th>
-              <th>Color</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {rules.map((rule, i) => (
-              <PhaseRuleRow key={i} rule={rule} onChange={(next) => updateRuleAt(i, next)} onRemove={() => removeRuleAt(i)} />
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <button type="button" className="wf-btn" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setRules((r) => [...r, { ...DEFAULT_PHASE_RULE }])}>
-        <Plus style={{ width: 13, height: 13 }} /> Add Rule
-      </button>
-
-      {notice && (
-        <div className="q-hint" style={{ marginTop: 14 }}>
-          {notice}
+      <section className="stack-s">
+        <h3 className="h3">Status colors</h3>
+        <div className="as-grid4">
+          <ListGroup title="Checklists (L2 & L3)">
+            <StatusColorListEditor label="Active / open" items={draft.openStatuses} defaultColor="#fff9c4" onChange={(v) => setList('openStatuses', v)} />
+            <StatusColorListEditor label="Completed / closed" items={draft.closedStatuses} defaultColor="#c8e6c9" onChange={(v) => setList('closedStatuses', v)} />
+            <StatusColorListEditor label="Cx complete" items={draft.cxCompleteStatuses} defaultColor="#81c784" onChange={(v) => setList('cxCompleteStatuses', v)} />
+          </ListGroup>
+          <ListGroup title="Tests (L4)">
+            <StatusColorListEditor label="Active / open" items={draft.testOpenStatuses} defaultColor="#fff9c4" onChange={(v) => setList('testOpenStatuses', v)} />
+            <StatusColorListEditor label="Completed / closed" items={draft.testClosedStatuses} defaultColor="#c8e6c9" onChange={(v) => setList('testClosedStatuses', v)} />
+          </ListGroup>
+          <ListGroup title="Global issues">
+            <StatusColorListEditor label="Active / open" items={draft.issueOpenStatuses} defaultColor="#ffcdd2" onChange={(v) => setList('issueOpenStatuses', v)} />
+            <StatusColorListEditor label="Completed / closed" items={draft.issueClosedStatuses} defaultColor="#c8e6c9" onChange={(v) => setList('issueClosedStatuses', v)} />
+          </ListGroup>
+          <ListGroup title="Issue severities">
+            <StatusColorListEditor label="Gating issues" items={draft.gatingIssues} defaultColor="#ffcdd2" onChange={(v) => setList('gatingIssues', v)} />
+            <StatusColorListEditor label="Non-gating issues" items={draft.nonGatingIssues} defaultColor="#fff9c4" onChange={(v) => setList('nonGatingIssues', v)} />
+          </ListGroup>
         </div>
-      )}
-      {error && (
-        <div className="q-hint err" style={{ marginTop: 14 }}>
-          {error}
-        </div>
-      )}
+      </section>
 
-      <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
-        <button className="seal-submit-btn" style={{ maxWidth: 220 }} disabled={saving} onClick={save}>
-          {saving ? 'Saving…' : 'Save & Sync to Sheet'}
+      <section className="stack-s">
+        <h3 className="h3">Phase rules engine</h3>
+        <div className="tbl-wrap">
+          <table className="tbl" style={{ minWidth: 1180 }}>
+            <thead>
+              <tr>
+                <th>Active?</th>
+                <th>Phase</th>
+                <th>Req. prev status</th>
+                <th title="Max Gate CL Open">Max gate</th>
+                <th title="Max Support CL Open">Max supp</th>
+                <th title="Max Support CL Closed but NOT Cx Complete">Max supp pend. Cx</th>
+                <th title="Max Gating Issues Open">Max gate iss.</th>
+                <th title="Max Non-Gating Issues Open">Max non-gate iss.</th>
+                <th>Result status</th>
+                <th title="Include Open CHKs Per Phase">Inc. open CHKs</th>
+                <th title="Include Open Gating Issues">Inc. gate iss.</th>
+                <th>Color</th>
+                <th>
+                  <span className="dd-sr">Remove</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rules.length === 0 && (
+                <tr>
+                  <td colSpan={13} className="muted" style={{ textAlign: 'center', padding: 16 }}>
+                    No phase rules yet.
+                  </td>
+                </tr>
+              )}
+              {rules.map((rule, i) => (
+                <PhaseRuleRow key={i} rule={rule} onChange={(next) => updateRuleAt(i, next)} onRemove={() => removeRuleAt(i)} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <button type="button" className="btn btn-secondary" style={{ alignSelf: 'flex-start' }} onClick={() => setRules((r) => [...r, { ...DEFAULT_PHASE_RULE }])}>
+          <Icon name="plus" size={16} /> Add rule
         </button>
-        <button className="wf-btn" style={{ padding: '0 16px' }} disabled={saving} onClick={onClose}>
+      </section>
+
+      {notice && <Notice warn>{notice}</Notice>}
+      {error && <div className="ba-err">{error}</div>}
+
+      <div className="row" style={{ justifyContent: 'flex-end', paddingTop: 4 }}>
+        <button type="button" className="btn btn-outline" disabled={saving} onClick={onClose}>
           Cancel
+        </button>
+        <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
+          {saving ? 'Saving…' : 'Save & sync to Sheet'}
         </button>
       </div>
     </FullscreenOverlay>

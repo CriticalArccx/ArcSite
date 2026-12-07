@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { Camera, FolderOpen, Plus, RefreshCw } from 'lucide-react'
 import { useGetJointPackData, useLogJointPackPhotos } from '../../../lib/api'
 import type { JointPackRow, JointPackSide } from '../../../lib/api'
-import { CURRENT_PROJECT, projectLabel } from '../../../lib/project'
+import { CURRENT_PROJECT } from '../../../lib/project'
+import ModuleBand from '../../../arclab/ModuleBand'
+import { Card, EmptyState, Icon, Notice, Seg, StatusBadge } from '../../../arclab/ui'
+import type { Status } from '../../../arclab/ui'
 import type { ShellContext } from '../ShellContext'
 import { compressImageFile, driveThumbnailUrl } from '../utils'
-import FullscreenOverlay from './FullscreenOverlay'
 import ModuleSettingsSection from './ModuleSettingsSection'
 import { Field } from './SettingsControls'
 import FilterButtonGroup, { ALL, toggleFilterValue } from './FilterButtonGroup'
+import AssetPicker from './AssetPicker'
+import { GBoard, GCards } from './siteLoggingUi'
+import type { GCol, GItem } from './siteLoggingUi'
+import './siteLogging.css'
 
 const MAX_CAPTURE_DIM = 1600
 const CAPTURE_QUALITY = 0.82
@@ -21,11 +26,67 @@ const SIDES: JointPackSide[] = ['Top', 'Side', 'Bottom']
 // every other project.
 const DEFAULT_BUILDING = CURRENT_PROJECT
 
+type View = 'board' | 'cards' | 'list' | 'gallery'
+const VIEWS: Array<{ value: View; label: string }> = [
+  { value: 'board', label: 'Board' },
+  { value: 'cards', label: 'Cards' },
+  { value: 'list', label: 'List' },
+  { value: 'gallery', label: 'Photo gallery' },
+]
+
+const BOARD_COLS: GCol[] = [
+  { id: 'notStarted', label: 'Not started', s: 'notStarted' },
+  { id: 'partial', label: 'Partly photographed', s: 'partial' },
+  { id: 'success', label: 'Complete', s: 'success' },
+]
+
+type Pending = Partial<Record<JointPackSide, string>>
+
 function sideUrls(row: Pick<JointPackRow, 'topUrl' | 'sideUrl' | 'bottomUrl'>): Record<JointPackSide, string> {
   return { Top: row.topUrl, Side: row.sideUrl, Bottom: row.bottomUrl }
 }
-function outstandingCount(row: Pick<JointPackRow, 'topUrl' | 'sideUrl' | 'bottomUrl'>): number {
-  return [row.topUrl, row.sideUrl, row.bottomUrl].filter((v) => !v).length
+function doneCount(row: Pick<JointPackRow, 'topUrl' | 'sideUrl' | 'bottomUrl'>): number {
+  return [row.topUrl, row.sideUrl, row.bottomUrl].filter(Boolean).length
+}
+function byPackNumber(a: JointPackRow, b: JointPackRow) {
+  return a.jointPackNumber.localeCompare(b.jointPackNumber, undefined, { numeric: true })
+}
+const packKey = (asset: string, jp: string) => `${asset}::${jp}`
+
+type AssetSummary = { asset: string; building: string; packs: number; done: number; total: number; status: Status; label: string }
+
+function summarize(asset: string, rows: JointPackRow[], fallbackBuilding: string): AssetSummary {
+  const done = rows.reduce((n, r) => n + doneCount(r), 0)
+  const total = rows.length * 3
+  const status: Status = done === 0 ? 'notStarted' : done < total ? 'partial' : 'success'
+  const label = status === 'notStarted' ? 'Not started' : status === 'partial' ? 'Partly photographed' : 'Complete'
+  return { asset, building: rows[0]?.building || fallbackBuilding, packs: rows.length, done, total, status, label }
+}
+
+/** One photo slot: the saved Drive photo, a queued (not yet saved) capture, or an empty placeholder. */
+function PhotoSlot({ side, url, queued, alt, onRemoveQueued }: { side: JointPackSide; url?: string; queued?: string; alt: string; onRemoveQueued?: () => void }) {
+  if (queued) {
+    return (
+      <div className="sl-photo queued">
+        <img src={queued} alt={`${alt} (queued)`} />
+        <span className="sl-photo-cap">{side} · queued</span>
+        {onRemoveQueued && (
+          <button type="button" className="sl-photo-x" aria-label={`Remove queued ${side} photo`} onClick={onRemoveQueued}>
+            <Icon name="close" size={16} />
+          </button>
+        )}
+      </div>
+    )
+  }
+  if (url) {
+    return (
+      <a className="sl-photo" href={url} target="_blank" rel="noopener noreferrer" title={`Open the ${side} photo in Drive`}>
+        <img src={driveThumbnailUrl(url)} alt={alt} loading="lazy" />
+        <span className="sl-photo-cap">{side}</span>
+      </a>
+    )
+  }
+  return <div className="photo-ph">{side}: not taken</div>
 }
 
 export default function JointPackPhotosPanel() {
@@ -33,14 +94,15 @@ export default function JointPackPhotosPanel() {
   const folder = ctx.jointPackFolder
   const [settingsOpen, setSettingsOpen] = useState(false)
   const fn = useGetJointPackData()
+  const reload = () => fn.trigger().result.catch(() => {})
   useEffect(() => {
-    void fn.trigger()
+    void reload()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const data = fn.data
   const rows = useMemo(() => data?.rows ?? [], [data])
-  const state = fn.error ? 'error' : fn.loading || !fn.data ? 'loading' : 'ready'
+  const state = fn.error ? 'error' : !fn.data ? 'loading' : 'ready'
   const hasFolder = folder.trim().length > 0
 
   const assets = useMemo(() => {
@@ -56,65 +118,194 @@ export default function JointPackPhotosPanel() {
       if (!map.has(r.asset)) map.set(r.asset, [])
       map.get(r.asset)!.push(r)
     }
+    for (const list of map.values()) list.sort(byPackNumber)
     return map
   }, [rows])
 
-  const totals = useMemo(() => {
-    const sidesOutstanding = rows.reduce((sum, r) => sum + outstandingCount(r), 0)
-    const assetsWithRows = rowsByAsset.size
-    const assetsNotStarted = assets.filter((a) => !rowsByAsset.has(a)).length
-    return { packs: rows.length, sidesOutstanding, assetsWithRows, assetsNotStarted }
-  }, [rows, rowsByAsset, assets])
+  const fallbackBuilding = rows[0]?.building || DEFAULT_BUILDING
+  const buildingFor = (asset: string) => rowsByAsset.get(asset)?.[0]?.building || fallbackBuilding
+  const summaries = useMemo(() => assets.map((a) => summarize(a, rowsByAsset.get(a) ?? [], fallbackBuilding)), [assets, rowsByAsset, fallbackBuilding])
 
+  const totals = useMemo(() => {
+    const sidesOutstanding = rows.reduce((sum, r) => sum + (3 - doneCount(r)), 0)
+    return { packs: rows.length, sidesOutstanding }
+  }, [rows])
+
+  const [view, setView] = useState<View>('list')
   const [search, setSearch] = useState('')
   const [selectedAsset, setSelectedAsset] = useState<string | null>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
-  // "Asset List" drills into one asset at a time (the original flow); "Photo Gallery" (added
-  // 2026-10-28) shows every saved photo across every asset/pack at once, filterable, for scanning
-  // what's already on file without clicking into each asset individually. Plain page state, not a
-  // persisted setting — it's a personal view preference, same as the search box next to it.
-  const [viewMode, setViewMode] = useState<'assets' | 'gallery'>('assets')
+  const [cameraTarget, setCameraTarget] = useState<{ asset: string; jp: string; n: number } | null>(null)
+  const detailRef = useRef<HTMLDivElement>(null)
+  const cameraRef = useRef<HTMLDivElement>(null)
 
-  const filteredAssets = useMemo(() => {
-    const f = search.trim().toLowerCase()
-    return f ? assets.filter((a) => a.toLowerCase().includes(f)) : assets
-  }, [assets, search])
+  const q = search.trim().toLowerCase()
+  const filteredSummaries = useMemo(() => (q ? summaries.filter((s) => s.asset.toLowerCase().includes(q) || s.building.toLowerCase().includes(q)) : summaries), [summaries, q])
 
-  const assetRows = selectedAsset ? rowsByAsset.get(selectedAsset) ?? [] : []
-  const building = assetRows[0]?.building || rows[0]?.building || DEFAULT_BUILDING
+  function pickAsset(asset: string, switchToList = false) {
+    setSelectedAsset(asset)
+    if (switchToList) setView('list')
+    // On tablet/phone the detail pane stacks under the list, so bring it into view.
+    if (window.matchMedia('(max-width: 1100px)').matches) window.setTimeout(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+  }
+
+  function openCamera(asset?: string, jp?: string) {
+    setCameraOpen(true)
+    if (asset) setCameraTarget({ asset, jp: jp ?? '', n: Date.now() })
+    window.setTimeout(() => cameraRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+  }
+
+  function openSettings() {
+    setSettingsOpen(true)
+    window.setTimeout(() => document.getElementById('jp-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+  }
+
+  const items: GItem[] = filteredSummaries.map((s) => ({
+    id: s.asset,
+    ref: s.asset,
+    title: s.building,
+    sub: s.packs ? `${s.done} of ${s.total} photos · ${s.packs} joint pack${s.packs === 1 ? '' : 's'}` : 'No joint packs yet',
+    s: s.status,
+    l: s.label,
+    g: s.status,
+  }))
 
   return (
-    <section className="panel" id="jointpacks">
-      <div className="panel-header">
-        <div className="panel-header-left">
-          <h2 className="panel-title">Joint Pack Photos</h2>
-          <span className="panel-count">{state === 'ready' ? `${totals.sidesOutstanding} sides outstanding` : '—'}</span>
-        </div>
-        <div className="panel-header-right" style={{ gap: 10 }}>
-          <button
-            type="button"
-            className="panel-action-btn"
-            disabled={state !== 'ready'}
-            onClick={() => setCameraOpen(true)}
-          >
-            <Camera style={{ width: 15, height: 15 }} />
-            Open Camera
-          </button>
-          <button className={fn.loading ? 'icon-btn spin' : 'icon-btn'} title="Refresh" onClick={() => void fn.trigger()} aria-label="Refresh Joint Pack data">
-            <RefreshCw />
-          </button>
-        </div>
-      </div>
-      <div className="sync-note">
-        Diagnosed from <b style={{ color: 'var(--text-muted)' }}>{projectLabel(CURRENT_PROJECT)} Joint Pack Photos</b>
-        {state === 'ready'
-          ? ` — ${totals.packs} joint pack${totals.packs === 1 ? '' : 's'} tracked across ${totals.assetsWithRows} asset${totals.assetsWithRows === 1 ? '' : 's'}${
-              totals.assetsNotStarted > 0 ? `, ${totals.assetsNotStarted} more not started` : ''
-            }.`
-          : '.'}
+    <>
+      <ModuleBand
+        id="jointpacks"
+        actions={
+          <>
+            <button type="button" className="btn btn-outline" onClick={() => void reload()} disabled={fn.loading}>
+              <Icon name="refresh" size={16} />
+              {fn.loading ? 'Refreshing…' : 'Refresh'}
+            </button>
+            <button type="button" className="btn btn-primary" disabled={state !== 'ready'} aria-expanded={cameraOpen} onClick={() => (cameraOpen ? setCameraOpen(false) : openCamera(selectedAsset ?? undefined))}>
+              <Icon name={cameraOpen ? 'close' : 'camera'} size={16} />
+              {cameraOpen ? 'Close camera' : 'Open camera'}
+            </button>
+          </>
+        }
+      />
+
+      <div className="between">
+        <Seg label="View" options={VIEWS} value={view} onChange={setView} />
+        <span className="muted">
+          {state === 'ready' ? `${totals.packs} joint pack${totals.packs === 1 ? '' : 's'} · ${totals.sidesOutstanding} side${totals.sidesOutstanding === 1 ? '' : 's'} outstanding · ` : ''}
+          Saved in Drive in one folder per joint pack: Joint Pack Photos / Building - Asset - Joint Pack #
+        </span>
       </div>
 
-      <div style={{ padding: '0 20px 12px' }}>
+      {!hasFolder && (
+        <Notice warn>
+          No Google Drive destination folder is set, so photos can&apos;t be saved yet.{' '}
+          <button type="button" className="mini-btn" onClick={openSettings}>
+            Open module settings
+          </button>
+        </Notice>
+      )}
+
+      {cameraOpen && state === 'ready' && (
+        <div ref={cameraRef}>
+          <JointPackCamera
+            assets={assets}
+            rowsByAsset={rowsByAsset}
+            buildingFor={buildingFor}
+            folderId={folder}
+            target={cameraTarget}
+            onClose={() => setCameraOpen(false)}
+            onLogged={() => void reload()}
+          />
+        </div>
+      )}
+
+      {state === 'loading' && (
+        <div className="surface">
+          <EmptyState>Loading joint packs…</EmptyState>
+        </div>
+      )}
+      {state === 'error' && (
+        <div className="surface">
+          <EmptyState tone="error">
+            Couldn&apos;t load Joint Pack data ({fn.error}).{' '}
+            <button type="button" className="mini-btn" onClick={() => void reload()}>
+              Retry
+            </button>
+          </EmptyState>
+        </div>
+      )}
+
+      {state === 'ready' && view !== 'gallery' && (
+        <div style={{ position: 'relative', maxWidth: 420 }}>
+          <label htmlFor="jp-q" className="dd-sr">
+            Find an asset
+          </label>
+          <span style={{ position: 'absolute', left: 12, top: 11, color: 'var(--neutrals-lightmode-light-mode-Textsecondary)' }}>
+            <Icon name="search" size={18} />
+          </span>
+          <input id="jp-q" className="input" type="search" placeholder={`Find an asset (${assets.length} tracked)`} value={search} onChange={(e) => setSearch(e.target.value)} style={{ paddingLeft: 38 }} />
+        </div>
+      )}
+
+      {state === 'ready' && view === 'board' && <GBoard cols={BOARD_COLS} items={items} selectedId={selectedAsset} onPick={(it) => pickAsset(String(it.id), true)} />}
+      {state === 'ready' && view === 'cards' &&
+        (items.length ? (
+          <GCards grid="as-grid3" items={items} selectedId={selectedAsset} onPick={(it) => pickAsset(String(it.id), true)} />
+        ) : (
+          <div className="surface">
+            <EmptyState>No assets match.</EmptyState>
+          </div>
+        ))}
+
+      {state === 'ready' && view === 'list' && (
+        <div className="as-split">
+          <div className="stack-s sl-dir" role="list" aria-label="Assets">
+            {filteredSummaries.length === 0 && <p className="muted">No assets match.</p>}
+            {filteredSummaries.map((s) => (
+              <button
+                key={s.asset}
+                type="button"
+                role="listitem"
+                className={'dir-item' + (selectedAsset === s.asset ? ' sel' : '')}
+                aria-current={selectedAsset === s.asset ? 'true' : undefined}
+                onClick={() => pickAsset(s.asset)}
+                style={{ background: 'var(--neutrals-lightmode-light-mode-Surface)', border: '1px solid var(--neutrals-lightmode-light-mode-Border)', padding: '14px 16px' }}
+              >
+                <span className="between" style={{ width: '100%' }}>
+                  <span className="stack-s" style={{ gap: 0 }}>
+                    <b className="mono">{s.asset}</b>
+                    <span className="muted">
+                      {s.building} · {s.packs ? `${s.done} of ${s.total} photos` : 'no joint packs yet'}
+                    </span>
+                  </span>
+                  <StatusBadge status={s.status} label={s.label} size="compact" />
+                </span>
+              </button>
+            ))}
+          </div>
+          <aside className="drawer-pane" ref={detailRef}>
+            <Card>
+              {selectedAsset ? (
+                <JointPackAssetDetail
+                  key={selectedAsset}
+                  asset={selectedAsset}
+                  building={buildingFor(selectedAsset)}
+                  rows={rowsByAsset.get(selectedAsset) ?? []}
+                  folderId={folder}
+                  onLogged={() => void reload()}
+                  onShoot={(jp) => openCamera(selectedAsset, jp)}
+                />
+              ) : (
+                <EmptyState>Pick an asset to see its joint packs and photos.</EmptyState>
+              )}
+            </Card>
+          </aside>
+        </div>
+      )}
+
+      {state === 'ready' && view === 'gallery' && <JointPackGallery rows={rows} />}
+
+      <div id="jp-settings">
         <ModuleSettingsSection open={settingsOpen} onOpenChange={setSettingsOpen}>
           <Field
             label="Joint Pack Photos — Apps Script Web App URL"
@@ -132,158 +323,28 @@ export default function JointPackPhotosPanel() {
             loading={ctx.settingsLoading}
             onSave={(v) => ctx.onSaveSetting('joint_pack_photos_folder', v)}
           />
+          <span className="muted">
+            Current destination: <span className="mono">{hasFolder ? folder : 'not set'}</span>
+          </span>
         </ModuleSettingsSection>
       </div>
-
-      <div className="panel-body">
-        <div className="form-field" style={{ maxWidth: 560 }}>
-          <label>Logging destination (Google Drive folder)</label>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 9,
-              fontFamily: 'var(--font-mono)',
-              fontSize: 13,
-              color: hasFolder ? 'var(--text)' : 'var(--text-faint)',
-              background: 'var(--bg-elev-2)',
-              border: '1px solid var(--border-strong)',
-              borderRadius: 'var(--radius-sm)',
-              padding: '10px 12px',
-            }}
-          >
-            <FolderOpen style={{ width: 15, height: 15, flex: '0 0 auto', color: 'var(--green)' }} />
-            {hasFolder ? folder : 'No destination set yet.'}
-          </div>
-        </div>
-
-        {!hasFolder && (
-          <div className="q-hint">
-            Set a Google Drive folder ID in{' '}
-            {/* eslint-disable-next-line jsx-a11y/anchor-is-valid */}
-            <a style={{ color: 'var(--green-soft)', cursor: 'pointer' }} onClick={() => setSettingsOpen(true)}>
-              Settings
-            </a>{' '}
-            above before logging Joint Pack photos.
-          </div>
-        )}
-
-        {state === 'loading' && <div className="q-hint" style={{ marginTop: 14 }}>Loading…</div>}
-        {state === 'error' && (
-          <div className="table-error" style={{ marginTop: 14, padding: '12px 0' }}>
-            Couldn&apos;t load Joint Pack data ({fn.error}).
-            <br />
-            <button className="retry-btn" onClick={() => void fn.trigger()}>
-              Retry
-            </button>
-          </div>
-        )}
-
-        {state === 'ready' && (
-          <>
-            <div className="ts-filter-group" style={{ marginTop: 18, marginBottom: 16 }}>
-              <span className="ts-filter-label">View:</span>
-              <button type="button" className={`ts-filter-btn${viewMode === 'assets' ? ' active' : ''}`} onClick={() => setViewMode('assets')}>
-                Asset List
-              </button>
-              <button type="button" className={`ts-filter-btn${viewMode === 'gallery' ? ' active' : ''}`} onClick={() => setViewMode('gallery')}>
-                Photo Gallery
-              </button>
-            </div>
-
-            {viewMode === 'gallery' ? (
-              <JointPackGallery rows={rows} />
-            ) : (
-              <>
-                <div className="form-field" style={{ maxWidth: 420 }}>
-                  <label>Find an asset ({assets.length} tracked)</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. MDA-ROW-1, PNM-ROW-12..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-
-                <div className="wf-order-list" style={{ maxHeight: 280, overflowY: 'auto', marginBottom: 20 }}>
-                  {filteredAssets.length === 0 && <div className="wf-order-empty">No assets match.</div>}
-                  {filteredAssets.map((a) => {
-                    const assetRowsForA = rowsByAsset.get(a) ?? []
-                    const started = assetRowsForA.length > 0
-                    const outstanding = assetRowsForA.reduce((sum, r) => sum + outstandingCount(r), 0)
-                    return (
-                      <button
-                        key={a}
-                        type="button"
-                        className="wf-order-item"
-                        style={{
-                          width: '100%',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          border: 'none',
-                          background: selectedAsset === a ? 'var(--green-tint)' : 'transparent',
-                        }}
-                        onClick={() => setSelectedAsset(a)}
-                      >
-                        <span className="wf-order-label">{a}</span>
-                        {!started ? (
-                          <span className="wf-tag-disabled">not started</span>
-                        ) : outstanding > 0 ? (
-                          <span className="status-chip caution">
-                            {outstanding} side{outstanding === 1 ? '' : 's'} needed
-                          </span>
-                        ) : (
-                          <span className="status-chip complete">complete</span>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {selectedAsset && (
-                  <JointPackAssetDetail
-                    asset={selectedAsset}
-                    building={building}
-                    rows={assetRows}
-                    folderId={folder}
-                    onLogged={() => void fn.trigger()}
-                  />
-                )}
-              </>
-            )}
-          </>
-        )}
-      </div>
-
-      {cameraOpen && (
-        <JointPackCameraWorkspace
-          rows={rows}
-          knownAssets={data?.knownAssets ?? []}
-          folderId={folder}
-          onClose={() => setCameraOpen(false)}
-          onLogged={() => void fn.trigger()}
-        />
-      )}
-    </section>
+    </>
   )
 }
 
 type GalleryPhoto = { side: JointPackSide; url: string }
 type GalleryGroup = { asset: string; jointPackNumber: string; photos: GalleryPhoto[] }
 
-/** Every saved photo across every asset/Joint Pack #, grouped one row per asset+pack — the "Photo
- * Gallery" view alongside the original per-asset drill-down ("Asset List"). The asset name and
- * Joint Pack # stack on their own lines to the left of that pack's photos, rather than repeating
- * the label once per photo. Only sides that actually have a saved photo show up; there's nothing
- * useful to show for an outstanding one, and a group with none left after filtering drops out
- * entirely rather than showing an empty row. */
+/** Every saved photo across every asset/Joint Pack #, one group per asset+pack, filterable by
+ * side and searchable. Only sides that actually have a saved photo show up. */
 function JointPackGallery({ rows }: { rows: JointPackRow[] }) {
   const [search, setSearch] = useState('')
   const [sideFilter, setSideFilter] = useState<Set<string>>(new Set([ALL]))
+  const [limit, setLimit] = useState(60)
 
   const groups = useMemo(() => {
     const out: GalleryGroup[] = []
-    for (const r of rows) {
+    for (const r of [...rows].sort((a, b) => a.asset.localeCompare(b.asset, undefined, { numeric: true }) || byPackNumber(a, b))) {
       const urls = sideUrls(r)
       const photos = SIDES.filter((side) => urls[side]).map((side) => ({ side, url: urls[side] }))
       if (photos.length > 0) out.push({ asset: r.asset, jointPackNumber: r.jointPackNumber, photos })
@@ -303,131 +364,118 @@ function JointPackGallery({ rows }: { rows: JointPackRow[] }) {
   const filteredPhotos = filtered.reduce((n, g) => n + g.photos.length, 0)
 
   return (
-    <div>
-      <div className="ts-filters">
+    <section className="stack" aria-label="Photo gallery">
+      <div className="between">
         <FilterButtonGroup label="Side" options={[ALL, ...SIDES]} selected={sideFilter} onToggle={(v) => setSideFilter((cur) => toggleFilterValue(cur, v))} />
-        <input
-          type="text"
-          className="ts-search"
-          placeholder="Search asset or Joint Pack #…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
+          <label htmlFor="jp-gq" className="dd-sr">
+            Search photos
+          </label>
+          <span style={{ position: 'absolute', left: 12, top: 11, color: 'var(--neutrals-lightmode-light-mode-Textsecondary)' }}>
+            <Icon name="search" size={18} />
+          </span>
+          <input id="jp-gq" className="input" type="search" placeholder="Search asset or Joint Pack #" value={search} onChange={(e) => setSearch(e.target.value)} style={{ paddingLeft: 38 }} />
+        </div>
       </div>
-      <div className="q-hint" style={{ margin: '10px 0' }}>
+      <span className="muted">
         {filteredPhotos} photo{filteredPhotos === 1 ? '' : 's'}
         {totalPhotos !== filteredPhotos ? ` of ${totalPhotos}` : ''}
-      </div>
+      </span>
       {filtered.length === 0 ? (
-        <div className="table-empty">No saved photos match.</div>
+        <div className="surface">
+          <EmptyState>{groups.length ? 'No saved photos match.' : 'No photos saved yet.'}</EmptyState>
+        </div>
       ) : (
-        <div className="jp-gallery-list">
-          {filtered.map((g) => (
-            <div key={`${g.asset}::${g.jointPackNumber}`} className="jp-gallery-row">
-              <div className="jp-gallery-label">
-                <span className="jp-gallery-asset">{g.asset}</span>
-                <span className="jp-gallery-pack">{g.jointPackNumber}</span>
-              </div>
-              <div className="jp-gallery-photos">
+        <>
+          {filtered.slice(0, limit).map((g) => (
+            <div className="stack-s" key={packKey(g.asset, g.jointPackNumber)}>
+              <span className="flabel">
+                <span className="mono">{g.asset}</span> · {g.jointPackNumber}
+              </span>
+              <div className="as-grid4">
                 {g.photos.map((p) => (
-                  <a key={p.side} href={p.url} target="_blank" rel="noopener noreferrer" className="jp-gallery-photo">
-                    <img src={driveThumbnailUrl(p.url)} alt={`${g.asset} ${g.jointPackNumber} ${p.side}`} className="jp-gallery-thumb" />
-                    <span className="jp-gallery-side">{p.side}</span>
-                  </a>
+                  <PhotoSlot key={p.side} side={p.side} url={p.url} alt={`${g.asset} ${g.jointPackNumber} ${p.side}`} />
                 ))}
               </div>
             </div>
           ))}
-        </div>
+          {filtered.length > limit && (
+            <button type="button" className="btn btn-outline" style={{ alignSelf: 'flex-start' }} onClick={() => setLimit((n) => n + 60)}>
+              Show more ({filtered.length - limit} more joint packs)
+            </button>
+          )}
+        </>
       )}
-    </div>
+    </section>
   )
 }
 
+/** The selected asset's joint packs, with top/side/bottom dots and photos, plus a file-picker
+ * upload per joint pack for photos taken outside the in-page camera. */
 function JointPackAssetDetail({
   asset,
   building,
   rows,
   folderId,
   onLogged,
+  onShoot,
 }: {
   asset: string
   building: string
   rows: JointPackRow[]
   folderId: string
   onLogged: () => void
+  onShoot: (jp: string) => void
 }) {
   const [newNumber, setNewNumber] = useState('')
   const [openNumber, setOpenNumber] = useState<string | null>(null)
+  const isNew = openNumber != null && !rows.some((r) => r.jointPackNumber === openNumber)
+  const list: JointPackRow[] = isNew ? [...rows, { row: 0, building, asset, jointPackNumber: openNumber!, topUrl: '', sideUrl: '', bottomUrl: '' }] : rows
 
-  const sorted = useMemo(
-    () => [...rows].sort((a, b) => a.jointPackNumber.localeCompare(b.jointPackNumber, undefined, { numeric: true })),
-    [rows],
-  )
-  const newIsExisting = sorted.some((r) => r.jointPackNumber === openNumber)
+  function start() {
+    const n = newNumber.trim()
+    if (!n) return
+    setOpenNumber(n)
+    setNewNumber('')
+  }
 
   return (
-    <div className="wf-form" style={{ marginTop: 4 }}>
-      <p className="wf-subtitle" style={{ marginTop: 0 }}>
-        {asset} <span className="q-hint" style={{ margin: '0 0 0 8px' }}>{building}</span>
-      </p>
-
-      {sorted.length === 0 && (
-        <div className="q-hint">No Joint Pack # rows logged yet for this asset — start the first one below.</div>
-      )}
-
-      <div className="wf-order-list">
-        {sorted.map((r) => (
-          <JointPackRowItem
-            key={r.jointPackNumber}
-            row={r}
-            building={building}
-            asset={asset}
-            folderId={folderId}
-            open={openNumber === r.jointPackNumber}
-            onToggle={() => setOpenNumber(openNumber === r.jointPackNumber ? null : r.jointPackNumber)}
-            onLogged={() => {
-              onLogged()
-              setOpenNumber(null)
-            }}
-          />
-        ))}
+    <div className="stack" style={{ padding: 4 }}>
+      <div className="side-head">
+        <h2 className="h2 mono" style={{ fontSize: 18 }}>
+          {asset}
+        </h2>
+        <span className="muted">{building}</span>
       </div>
-
-      <div style={{ marginTop: 14 }}>
-        <div className="seal-row3" style={{ gridTemplateColumns: '1fr auto', maxWidth: 420 }}>
-          <input
-            type="text"
-            placeholder="New Joint Pack # e.g. JPU-R03-PNM-01"
-            value={newNumber}
-            onChange={(e) => setNewNumber(e.target.value)}
-          />
-          <button
-            className="seal-add-btn"
-            style={{ width: 'auto', margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}
-            disabled={!newNumber.trim()}
-            onClick={() => setOpenNumber(newNumber.trim())}
-          >
-            <Plus style={{ width: 14, height: 14 }} /> Start
+      {list.length === 0 && <p className="muted" style={{ margin: 0 }}>No joint packs logged for this asset yet. Start the first one below.</p>}
+      {list.map((r) => (
+        <JointPackRowItem
+          key={r.jointPackNumber}
+          row={r}
+          building={building}
+          asset={asset}
+          folderId={folderId}
+          open={openNumber === r.jointPackNumber}
+          isNew={r.row === 0 && isNew && r.jointPackNumber === openNumber}
+          onToggle={() => setOpenNumber(openNumber === r.jointPackNumber ? null : r.jointPackNumber)}
+          onShoot={() => onShoot(r.jointPackNumber)}
+          onLogged={() => {
+            onLogged()
+            setOpenNumber(null)
+          }}
+        />
+      ))}
+      <div className="stack-s sl-form" style={{ paddingTop: 8, borderTop: '1px solid var(--neutrals-lightmode-light-mode-Subtle)' }}>
+        <label className="flabel" htmlFor="jp-new">
+          Start a new joint pack
+        </label>
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input id="jp-new" className="input" placeholder="e.g. JPU-R03-PNM-01" value={newNumber} onChange={(e) => setNewNumber(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && start()} />
+          <button type="button" className="btn btn-outline" disabled={!newNumber.trim()} onClick={start}>
+            <Icon name="plus" size={16} />
+            Start
           </button>
         </div>
-        {openNumber && !newIsExisting && (
-          <div style={{ marginTop: 10 }}>
-            <JointPackRowItem
-              row={{ row: 0, building, asset, jointPackNumber: openNumber, topUrl: '', sideUrl: '', bottomUrl: '' }}
-              building={building}
-              asset={asset}
-              folderId={folderId}
-              open
-              onToggle={() => setOpenNumber(null)}
-              onLogged={() => {
-                onLogged()
-                setOpenNumber(null)
-                setNewNumber('')
-              }}
-            />
-          </div>
-        )}
       </div>
     </div>
   )
@@ -439,7 +487,9 @@ function JointPackRowItem({
   asset,
   folderId,
   open,
+  isNew,
   onToggle,
+  onShoot,
   onLogged,
 }: {
   row: JointPackRow
@@ -447,14 +497,15 @@ function JointPackRowItem({
   asset: string
   folderId: string
   open: boolean
+  isNew: boolean
   onToggle: () => void
+  onShoot: () => void
   onLogged: () => void
 }) {
   const logFn = useLogJointPackPhotos()
-  const [pending, setPending] = useState<Partial<Record<JointPackSide, string>>>({})
+  const [pending, setPending] = useState<Pending>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-
   const urls = sideUrls(row)
 
   function setPendingSide(side: JointPackSide, dataUrl: string | null) {
@@ -467,12 +518,10 @@ function JointPackRowItem({
   }
 
   async function pickFile(side: JointPackSide, file: File | null) {
-    if (!file) {
-      setPendingSide(side, null)
-      return
-    }
+    if (!file) return
     try {
       setPendingSide(side, await compressImageFile(file))
+      setError('')
     } catch (err) {
       setError('Could not read that photo: ' + (err instanceof Error ? err.message : String(err)))
     }
@@ -485,7 +534,7 @@ function JointPackRowItem({
       return
     }
     if (!folderId.trim()) {
-      setError('Set a Google Drive destination folder in Settings first.')
+      setError('Set a Google Drive destination folder in module settings first.')
       return
     }
     setSaving(true)
@@ -502,100 +551,90 @@ function JointPackRowItem({
     }
   }
 
+  const queuedCount = Object.keys(pending).length
+
   return (
-    <div className="wf-item-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span className="wf-order-label" style={{ fontFamily: 'var(--font-mono)' }}>
+    <div className="stack-s" style={{ padding: '8px 0', borderTop: '1px solid var(--neutrals-lightmode-light-mode-Subtle)' }}>
+      <div className="between">
+        <b style={{ fontWeight: 600 }} className="mono">
           {row.jointPackNumber}
+          {isNew && <span className="chip" style={{ marginLeft: 8, fontFamily: 'Roboto, sans-serif' }}>new</span>}
+        </b>
+        <span className="row" style={{ gap: 12 }}>
+          {SIDES.map((side) => (
+            <span className="row" style={{ gap: 4 }} key={side}>
+              <span className={'side-dot ' + (urls[side] ? 'on' : 'off')} aria-hidden="true" />
+              <span className="muted">
+                {side}
+                <span className="dd-sr">{urls[side] ? ' photographed' : ' not taken'}</span>
+              </span>
+            </span>
+          ))}
         </span>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {SIDES.map((side) =>
-            urls[side] ? (
-              <a
-                key={side}
-                href={urls[side]}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="status-chip complete"
-                style={{ textDecoration: 'none' }}
-              >
-                {side} ✓
-              </a>
-            ) : pending[side] ? (
-              <span key={side} className="status-chip go" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <img src={pending[side]} className="camera-queued-thumb" alt="" />
-                {side} queued
-              </span>
-            ) : (
-              <span key={side} className="status-chip caution">
-                {side} needed
-              </span>
-            ),
-          )}
-        </div>
-        <button className="wf-btn" onClick={onToggle}>
-          {open ? 'Close' : 'Log Photos'}
+      </div>
+      <div className="thumbs">
+        {SIDES.map((side) => (
+          <PhotoSlot key={side} side={side} url={urls[side]} queued={pending[side]} alt={`${asset} ${row.jointPackNumber} ${side}`} onRemoveQueued={() => setPendingSide(side, null)} />
+        ))}
+      </div>
+      <div className="row">
+        <button type="button" className="mini-btn" onClick={onShoot}>
+          <Icon name="camera" size={14} />
+          Shoot with camera
+        </button>
+        <button type="button" className="mini-btn" aria-expanded={open} onClick={onToggle}>
+          <Icon name={open ? 'close' : 'upload'} size={14} />
+          {open ? 'Close upload' : 'Upload files'}
         </button>
       </div>
-
       {open && (
-        <>
-          <div className="seal-row3" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+        <div className="stack-s">
+          <div className="thumbs">
             {SIDES.map((side) => (
-              <div className="form-field" key={side} style={{ marginBottom: 0 }}>
-                <label>
-                  {side}
-                  {urls[side] ? ' (saved — pick a file to replace)' : ''}
-                </label>
-                {urls[side] && (
-                  <a href={urls[side]} target="_blank" rel="noopener noreferrer">
-                    <img src={driveThumbnailUrl(urls[side])} alt={`${side} — saved photo`} className="jp-saved-thumb" />
-                  </a>
-                )}
-                <input type="file" accept="image/*" onChange={(e) => void pickFile(side, e.target.files?.[0] ?? null)} />
-              </div>
+              <label key={side} className="btn btn-outline" style={{ minWidth: 0, paddingInline: 8, whiteSpace: 'normal', textAlign: 'center' }}>
+                <Icon name="upload" size={16} />
+                {side}
+                {urls[side] ? ' (replace)' : ''}
+                <input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => void pickFile(side, e.target.files?.[0] ?? null)} />
+              </label>
             ))}
           </div>
-          <div className="q-hint">
-            Prefer shooting from a live camera view instead? Use <b style={{ color: 'var(--text)' }}>Open Camera</b> at
-            the top of this page — it lets you switch assets, Joint Pack #s, and angles without closing the camera.
-          </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button
-              className="seal-submit-btn"
-              style={{ maxWidth: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-              disabled={saving}
-              onClick={save}
-            >
-              <Camera style={{ width: 15, height: 15 }} />
-              {saving ? 'Saving…' : 'Save Photos'}
+          <div className="row">
+            <button type="button" className="btn btn-primary" disabled={saving || queuedCount === 0} onClick={save}>
+              {saving ? 'Saving…' : `Save photos (${queuedCount} queued)`}
             </button>
-            {error && <span className="q-hint err">{error}</span>}
           </div>
-        </>
+        </div>
+      )}
+      {error && (
+        <span className="muted" role="alert" style={{ color: '#d64545' }}>
+          {error}
+        </span>
       )}
     </div>
   )
 }
 
 /**
- * The camera lives here, at the page level, instead of inside a single Joint Pack #'s expanded
- * row — a crew walking a row of assets needs to switch which asset and which Joint Pack # they're
- * shooting constantly, and re-requesting the camera (and re-granting the permission prompt) every
- * time would be exactly the "click in and out" friction this is meant to avoid. The camera stream
- * is requested once when this opens and stays alive for as long as it's open, no matter how many
- * times the asset/Joint Pack #/angle selection changes underneath it.
+ * The in-page camera. The stream is requested once when this opens and stays alive while the
+ * crew switches asset, Joint Pack # and side, so walking a row of assets never means re-granting
+ * camera permission. Captures queue up per asset + Joint Pack # and "Save photos (N queued)"
+ * uploads every queued pack to Drive.
  */
-function JointPackCameraWorkspace({
-  rows,
-  knownAssets,
+function JointPackCamera({
+  assets,
+  rowsByAsset,
+  buildingFor,
   folderId,
+  target,
   onClose,
   onLogged,
 }: {
-  rows: JointPackRow[]
-  knownAssets: string[]
+  assets: string[]
+  rowsByAsset: Map<string, JointPackRow[]>
+  buildingFor: (asset: string) => string
   folderId: string
+  target: { asset: string; jp: string; n: number } | null
   onClose: () => void
   onLogged: () => void
 }) {
@@ -605,71 +644,49 @@ function JointPackCameraWorkspace({
   const [cameraError, setCameraError] = useState('')
   const [ready, setReady] = useState(false)
 
-  const assets = useMemo(() => {
-    const set = new Set<string>()
-    for (const a of knownAssets) set.add(a)
-    for (const r of rows) if (r.asset) set.add(r.asset)
-    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  }, [knownAssets, rows])
+  const [asset, setAsset] = useState<string>(target?.asset ?? assets[0] ?? '')
+  const assetRows = useMemo(() => rowsByAsset.get(asset) ?? [], [rowsByAsset, asset])
+  const [jp, setJp] = useState<string>(target?.jp || assetRows[0]?.jointPackNumber || '')
+  const [side, setSide] = useState<JointPackSide>('Top')
+  const [queue, setQueue] = useState<Record<string, Pending>>({})
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [savedMsg, setSavedMsg] = useState('')
 
-  const rowsByAsset = useMemo(() => {
-    const map = new Map<string, JointPackRow[]>()
-    for (const r of rows) {
-      if (!map.has(r.asset)) map.set(r.asset, [])
-      map.get(r.asset)!.push(r)
-    }
-    return map
-  }, [rows])
-
-  const [selectedAsset, setSelectedAsset] = useState<string>(assets[0] ?? '')
-  const assetRows = useMemo(
-    () =>
-      [...(rowsByAsset.get(selectedAsset) ?? [])].sort((a, b) =>
-        a.jointPackNumber.localeCompare(b.jointPackNumber, undefined, { numeric: true }),
-      ),
-    [rowsByAsset, selectedAsset],
-  )
-  const [selectedJP, setSelectedJP] = useState<string>('')
-  const [newJP, setNewJP] = useState('')
-
-  // Jumping to a new asset always resets which Joint Pack # is selected — the previous one
-  // belongs to the asset we just left.
+  // Opening the camera from a specific joint pack points it there without restarting the stream.
   useEffect(() => {
-    setSelectedJP(assetRows[0]?.jointPackNumber ?? '')
-    setNewJP('')
+    if (!target) return
+    setAsset(target.asset)
+    setJp(target.jp || rowsByAsset.get(target.asset)?.[0]?.jointPackNumber || '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAsset])
+  }, [target?.n])
 
-  const building = assetRows[0]?.building || rows[0]?.building || DEFAULT_BUILDING
-  const activeRow = assetRows.find((r) => r.jointPackNumber === selectedJP)
+  function changeAsset(a: string) {
+    setAsset(a)
+    // The previous Joint Pack # belongs to the asset we just left.
+    setJp(rowsByAsset.get(a)?.[0]?.jointPackNumber ?? '')
+  }
+
+  const activeRow = assetRows.find((r) => r.jointPackNumber === jp.trim())
   const existing = activeRow ? sideUrls(activeRow) : { Top: '', Side: '', Bottom: '' }
+  const activeKey = packKey(asset, jp.trim())
+  const pending = queue[activeKey] ?? {}
 
-  // Keyed by asset+Joint Pack # so switching around doesn't lose photos already queued elsewhere.
-  const [pendingByPack, setPendingByPack] = useState<Record<string, Partial<Record<JointPackSide, string>>>>({})
-  const packKey = (asset: string, jp: string) => `${asset}::${jp}`
-  const activeKey = packKey(selectedAsset, selectedJP)
-  const pending = pendingByPack[activeKey] ?? {}
-
-  const [activeSide, setActiveSide] = useState<JointPackSide>('Top')
+  // Jump to the first side that still needs a photo whenever the pack changes.
   useEffect(() => {
-    setActiveSide(SIDES.find((s) => !existing[s] && !pending[s]) ?? 'Top')
+    setSide(SIDES.find((s) => !existing[s] && !pending[s]) ?? 'Top')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeKey])
 
-  // Requested once for the life of this workspace — asset/Joint Pack #/angle switches below only
-  // change which tab is highlighted and where the next shutter press gets filed, never the stream.
   useEffect(() => {
     let cancelled = false
     async function start() {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError("This browser doesn't support in-page camera capture — use a Joint Pack #'s file picker instead.")
+        setCameraError("This browser can't use the camera in the page. Use a joint pack's “Upload files” instead.")
         return
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        })
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop())
           return
@@ -693,211 +710,184 @@ function JointPackCameraWorkspace({
 
   function capture() {
     const video = videoRef.current
-    if (!video || !video.videoWidth || !selectedJP.trim()) return
+    if (!video || !video.videoWidth || !asset || !jp.trim()) return
     const scale = Math.min(1, MAX_CAPTURE_DIM / Math.max(video.videoWidth, video.videoHeight))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
     canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    const c2d = canvas.getContext('2d')
+    if (!c2d) return
+    c2d.drawImage(video, 0, 0, canvas.width, canvas.height)
     const dataUrl = canvas.toDataURL('image/jpeg', CAPTURE_QUALITY)
-
-    setPendingByPack((p) => ({ ...p, [activeKey]: { ...p[activeKey], [activeSide]: dataUrl } }))
-    const stillNeeded = SIDES.filter((s) => s !== activeSide && !existing[s] && !pending[s])
-    if (stillNeeded.length) setActiveSide(stillNeeded[0])
+    setQueue((p) => ({ ...p, [activeKey]: { ...p[activeKey], [side]: dataUrl } }))
+    setSavedMsg('')
+    const stillNeeded = SIDES.filter((s) => s !== side && !existing[s] && !pending[s])
+    if (stillNeeded.length) setSide(stillNeeded[0])
   }
 
-  function clearPendingSide(side: JointPackSide) {
-    setPendingByPack((p) => {
-      const next = { ...(p[activeKey] ?? {}) }
-      delete next[side]
-      return { ...p, [activeKey]: next }
+  function removeQueued(key: string, s: JointPackSide) {
+    setQueue((p) => {
+      const next = { ...(p[key] ?? {}) }
+      delete next[s]
+      const out = { ...p, [key]: next }
+      if (!Object.keys(next).length) delete out[key]
+      return out
     })
   }
 
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const queuedPacks = Object.entries(queue).filter(([, sides]) => Object.keys(sides).length > 0)
+  const queuedCount = queuedPacks.reduce((n, [, sides]) => n + Object.keys(sides).length, 0)
 
-  async function saveActive() {
-    const entries = Object.entries(pending) as Array<[JointPackSide, string]>
-    if (!entries.length) {
+  async function saveAll() {
+    if (!queuedCount) {
       setError('Capture at least one photo first.')
       return
     }
     if (!folderId.trim()) {
-      setError('Set a Google Drive destination folder in Settings first.')
+      setError('Set a Google Drive destination folder in module settings first.')
       return
     }
     setSaving(true)
     setError('')
-    try {
-      const photos = entries.map(([side, dataUrl]) => ({ side, dataUrl }))
-      await logFn.trigger({ building, asset: selectedAsset, jointPackNumber: selectedJP, photos }).result
-      setPendingByPack((p) => ({ ...p, [activeKey]: {} }))
-      onLogged()
-    } catch (err) {
-      setError('Failed to save: ' + (err instanceof Error ? err.message : String(err)))
-    } finally {
-      setSaving(false)
+    setSavedMsg('')
+    let saved = 0
+    const failures: string[] = []
+    for (const [key, sides] of queuedPacks) {
+      const [a, n] = key.split('::')
+      const photos = (Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, dataUrl]) => ({ side: s, dataUrl }))
+      try {
+        await logFn.trigger({ building: buildingFor(a), asset: a, jointPackNumber: n, photos }).result
+        saved += photos.length
+        setQueue((p) => {
+          const next = { ...p }
+          delete next[key]
+          return next
+        })
+      } catch (err) {
+        failures.push(`${a} ${n}: ${err instanceof Error ? err.message : String(err)}`)
+      }
     }
+    setSaving(false)
+    if (saved) {
+      setSavedMsg(`Saved ${saved} photo${saved === 1 ? '' : 's'} to Drive.`)
+      onLogged()
+    }
+    if (failures.length) setError('Some photos weren’t saved (they’re still queued): ' + failures.join('; '))
   }
 
-  function startNewJointPack() {
-    const trimmed = newJP.trim()
-    if (!trimmed) return
-    setSelectedJP(trimmed)
-    setNewJP('')
-  }
+  const jpListId = `jp-list-${asset.replace(/\W+/g, '-')}`
 
   return (
-    <FullscreenOverlay title="Joint Pack Camera" onClose={onClose}>
-      <div className="jp-camera-layout">
-        <div className="jp-camera-col">
-          <div className="jp-camera-col-title">Asset</div>
-          <div className="wf-order-list">
-            {assets.map((a) => {
-              const rowsForA = rowsByAsset.get(a) ?? []
-              const outstanding = rowsForA.reduce((sum, r) => sum + outstandingCount(r), 0)
-              return (
-                <button
-                  key={a}
-                  type="button"
-                  className={`wf-order-item jp-camera-pick${selectedAsset === a ? ' active' : ''}`}
-                  onClick={() => setSelectedAsset(a)}
-                >
-                  <span className="wf-order-label">{a}</span>
-                  {rowsForA.length === 0 ? (
-                    <span className="wf-tag-disabled">new</span>
-                  ) : outstanding > 0 ? (
-                    <span className="status-chip caution">{outstanding}</span>
-                  ) : (
-                    <span className="status-chip complete">✓</span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
+    <Card>
+      <div className="as-split" style={{ padding: 4 }}>
+        <div className="stack-s">
+          {cameraError ? (
+            <div className="cam" role="alert" style={{ padding: 16, textAlign: 'center' }}>
+              <Icon name="camera" size={32} />
+              <span>{cameraError}</span>
+            </div>
+          ) : (
+            <div style={{ position: 'relative' }}>
+              {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+              <video ref={videoRef} className="sl-video" playsInline muted aria-label="Live camera preview" />
+              {!ready && (
+                <div className="cam" style={{ position: 'absolute', inset: 0 }}>
+                  <Icon name="camera" size={32} />
+                  <span>Starting camera…</span>
+                </div>
+              )}
+            </div>
+          )}
+          <span className="muted">The live camera stays on while you pick the next shot.</span>
         </div>
 
-        <div className="jp-camera-col">
-          <div className="jp-camera-col-title">Joint Pack #</div>
-          <div className="wf-order-list">
-            {assetRows.length === 0 && <div className="wf-order-empty">None yet — start one below.</div>}
-            {assetRows.map((r) => {
-              const outstanding = outstandingCount(r)
-              const hasPending = Object.keys(pendingByPack[packKey(selectedAsset, r.jointPackNumber)] ?? {}).length > 0
-              return (
-                <button
-                  key={r.jointPackNumber}
-                  type="button"
-                  className={`wf-order-item jp-camera-pick${selectedJP === r.jointPackNumber ? ' active' : ''}`}
-                  onClick={() => setSelectedJP(r.jointPackNumber)}
-                >
-                  <span className="wf-order-label" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-                    {r.jointPackNumber}
-                  </span>
-                  {outstanding === 0 ? (
-                    <span className="status-chip complete">✓</span>
-                  ) : hasPending ? (
-                    <span className="status-chip go">●</span>
-                  ) : (
-                    <span className="status-chip caution">{outstanding}</span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-          <div className="jp-camera-new-row">
-            <input
-              type="text"
-              placeholder="New Joint Pack #..."
-              value={newJP}
-              onChange={(e) => setNewJP(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && startNewJointPack()}
-            />
-            <button className="wf-btn" disabled={!newJP.trim()} onClick={startNewJointPack}>
-              <Plus style={{ width: 13, height: 13 }} />
+        <div className="stack sl-form">
+          <div className="between">
+            <h2 className="h2">Capture</h2>
+            <button type="button" className="icon-btn" aria-label="Close camera" onClick={onClose}>
+              <Icon name="close" />
             </button>
           </div>
-        </div>
-
-        <div className="jp-camera-main">
-          {!selectedAsset ? (
-            <div className="q-hint">Pick an asset to begin.</div>
-          ) : !selectedJP.trim() ? (
-            <div className="q-hint">Pick or start a Joint Pack # to begin shooting.</div>
-          ) : (
-            <>
-              <div className="jp-camera-context">
-                {selectedAsset}
-                <span className="q-hint" style={{ margin: '0 0 0 8px' }}>
-                  {building}
-                </span>
-                <span className="wf-order-label" style={{ marginLeft: 10, fontFamily: 'var(--font-mono)' }}>
-                  {selectedJP}
-                </span>
-              </div>
-
-              <div className="camera-side-tabs">
-                {SIDES.map((side) => {
-                  const isDone = !!pending[side] || !!existing[side]
+          <div className="field">
+            <label htmlFor="jp-a">Asset</label>
+            <AssetPicker id="jp-a" options={assets} value={asset} onChange={(a) => a && changeAsset(a)} loading={false} />
+          </div>
+          <div className="field">
+            <label htmlFor="jp-n">Joint Pack #</label>
+            <input id="jp-n" className="input mono" list={jpListId} value={jp} placeholder="Pick below or type a new one" onChange={(e) => setJp(e.target.value)} />
+            <datalist id={jpListId}>
+              {assetRows.map((r) => (
+                <option key={r.jointPackNumber} value={r.jointPackNumber} />
+              ))}
+            </datalist>
+            {assetRows.length > 0 && (
+              <div className="row" role="group" aria-label="Existing joint packs">
+                {assetRows.map((r) => {
+                  const k = packKey(asset, r.jointPackNumber)
+                  const q = Object.keys(queue[k] ?? {}).length
+                  const left = 3 - doneCount(r)
                   return (
-                    <button
-                      key={side}
-                      type="button"
-                      className={`camera-side-tab${activeSide === side ? ' active' : ''}${isDone ? ' done' : ''}`}
-                      onClick={() => setActiveSide(side)}
-                    >
-                      {pending[side] && <img src={pending[side]} className="camera-thumb" alt="" />}
-                      {side}
-                      {isDone && !pending[side] ? ' ✓' : ''}
+                    <button key={r.jointPackNumber} type="button" className={'mini-btn' + (jp.trim() === r.jointPackNumber ? ' ok' : '')} aria-pressed={jp.trim() === r.jointPackNumber} onClick={() => setJp(r.jointPackNumber)}>
+                      <span className="mono">{r.jointPackNumber}</span>
+                      <span className="muted" style={{ fontSize: 11 }}>{left === 0 ? '✓' : q ? `${q} queued` : `${left} left`}</span>
                     </button>
                   )
                 })}
               </div>
-
-              {cameraError ? (
-                <div className="table-error" style={{ textAlign: 'center' }}>
-                  {cameraError}
-                </div>
-              ) : (
-                <>
-                  {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-                  <video ref={videoRef} className="camera-video" playsInline muted />
-                  <div className="camera-shutter-row">
-                    <button
-                      type="button"
-                      className="camera-shutter-btn"
-                      disabled={!ready}
-                      onClick={capture}
-                      aria-label={`Capture ${activeSide}`}
-                    />
+            )}
+            {jp.trim() && !activeRow && <span className="muted">New joint pack. It&apos;s created when you save.</span>}
+          </div>
+          <div className="field">
+            <span className="flabel">Side</span>
+            <Seg<JointPackSide>
+              label="Side"
+              value={side}
+              onChange={setSide}
+              options={SIDES.map((s) => ({ value: s, label: `${s}${pending[s] ? ' · queued' : existing[s] ? ' ✓' : ''}` }))}
+            />
+            {existing[side] && !pending[side] && <span className="muted">Already photographed. A new capture replaces it.</span>}
+          </div>
+          <div className="row">
+            <button type="button" className="btn btn-outline" disabled={!ready || !asset || !jp.trim()} onClick={capture}>
+              <Icon name="camera" size={16} />
+              Capture {side.toLowerCase()}
+            </button>
+            <button type="button" className="btn btn-primary" disabled={saving || queuedCount === 0} onClick={saveAll}>
+              {saving ? 'Saving…' : `Save photos (${queuedCount} queued)`}
+            </button>
+          </div>
+          {savedMsg && (
+            <span className="muted" role="status" style={{ color: 'var(--lp-ink)' }}>
+              {savedMsg}
+            </span>
+          )}
+          {error && (
+            <span className="muted" role="alert" style={{ color: '#d64545' }}>
+              {error}
+            </span>
+          )}
+          {queuedPacks.length > 0 && (
+            <div className="stack-s">
+              <span className="lbl">Queued</span>
+              {queuedPacks.map(([key, sides]) => {
+                const [a, n] = key.split('::')
+                return (
+                  <div className="stack-s" key={key}>
+                    <span className="muted">
+                      <span className="mono">{a}</span> · {n}
+                    </span>
+                    <div className="thumbs">
+                      {(Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, url]) => (
+                        <PhotoSlot key={s} side={s} queued={url} alt={`${a} ${n} ${s}`} onRemoveQueued={() => removeQueued(key, s)} />
+                      ))}
+                    </div>
                   </div>
-                </>
-              )}
-
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'center', marginTop: 14, flexWrap: 'wrap' }}>
-                <button
-                  className="seal-submit-btn"
-                  style={{ maxWidth: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                  disabled={saving || Object.keys(pending).length === 0}
-                  onClick={saveActive}
-                >
-                  <Camera style={{ width: 15, height: 15 }} />
-                  {saving ? 'Saving…' : 'Save Photos'}
-                </button>
-                {pending[activeSide] && (
-                  <button className="wf-btn" onClick={() => clearPendingSide(activeSide)}>
-                    Clear {activeSide}
-                  </button>
-                )}
-                {error && <span className="q-hint err">{error}</span>}
-              </div>
-            </>
+                )
+              })}
+            </div>
           )}
         </div>
       </div>
-    </FullscreenOverlay>
+    </Card>
   )
 }

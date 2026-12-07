@@ -1,32 +1,24 @@
 import { useEffect, useState } from 'react'
-import { Plus, Trash2, Users } from 'lucide-react'
 import { useGetAuthorizedUsers, useSaveAuthorizedUser, useBulkAddAuthorizedUsers, useDeleteAuthorizedUser } from '../../../lib/api'
 import type { AuthorizedUser, UserRole } from '../../../lib/api'
-import { PROJECTS } from '../../../lib/project'
+import { PROJECTS, projectLabel } from '../../../lib/project'
 import type { ProjectKey } from '../../../lib/project'
-import FilterButtonGroup, { ALL, toggleFilterValue } from './FilterButtonGroup'
+import { DataTable, Drawer, EmptyState, Field, Icon, Modal, Notice, Seg } from '../../../arclab/ui'
+import type { Column } from '../../../arclab/ui'
 
 type Props = { canEdit: boolean }
 
-const PROJECT_OPTIONS = [ALL, ...PROJECTS.map((p) => p.key)]
-
-/** `null` (unrestricted) <-> {All}; a specific array <-> that array as a Set — same {All}-sentinel
- * convention FilterButtonGroup/toggleFilterValue already use elsewhere, reused here so "who can
- * sign in" and "which projects can they touch" share one interaction pattern. */
-function toProjectSet(allowedProjects: ProjectKey[] | null): Set<string> {
-  return allowedProjects === null ? new Set([ALL]) : new Set(allowedProjects)
-}
-function fromProjectSet(set: Set<string>): ProjectKey[] | null {
-  return set.has(ALL) ? null : (Array.from(set) as ProjectKey[])
-}
-
 type ParsedLine = { email: string; name: string; role: UserRole }
 
-/** One person per line, flexible separator (comma or tab, so a column pasted straight out of a
- * spreadsheet works unchanged): `email`, `email, name`, or `email, name, role`. A trailing role
- * field only overrides defaultRole if it actually reads as "admin" or "editor" (case-insensitive)
- * — anything else is treated as part of the name instead of silently defaulting. Lines with no
- * '@' are dropped (not silently — the caller reports how many came back that way). */
+const ROLE_OPTS: Array<{ value: UserRole; label: string }> = [
+  { value: 'editor', label: 'Editor' },
+  { value: 'admin', label: 'Admin' },
+]
+
+/** One person per line, comma or tab separated (so a column pasted from a spreadsheet works):
+ * `email`, `email, name`, or `email, name, role`. A trailing field only counts as the role if it
+ * reads "admin" or "editor"; otherwise it's part of the name. Lines with no '@' are dropped and
+ * counted. */
 function parseBulkLines(text: string, defaultRole: UserRole): { parsed: ParsedLine[]; invalidCount: number } {
   const parsed: ParsedLine[] = []
   let invalidCount = 0
@@ -48,13 +40,45 @@ function parseBulkLines(text: string, defaultRole: UserRole): { parsed: ParsedLi
   return { parsed, invalidCount }
 }
 
+function projectsText(p: ProjectKey[] | null): string {
+  if (p === null) return 'All projects'
+  if (p.length === 0) return 'No projects'
+  return p.map(projectLabel).join(', ')
+}
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** "All projects" plus one toggle per project. `null` = every project (including future ones). */
+function ProjectsPicker({ value, onChange, disabled }: { value: ProjectKey[] | null; onChange: (v: ProjectKey[] | null) => void; disabled?: boolean }) {
+  function toggle(key: ProjectKey) {
+    const cur = value ?? []
+    const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]
+    onChange(next.length === 0 ? null : next)
+  }
+  return (
+    <div className="seg" role="group" aria-label="Projects">
+      <button type="button" className={'seg-btn' + (value === null ? ' on' : '')} aria-pressed={value === null} disabled={disabled} onClick={() => onChange(null)}>
+        All projects
+      </button>
+      {PROJECTS.map((p) => {
+        const on = value !== null && value.includes(p.key)
+        return (
+          <button key={p.key} type="button" className={'seg-btn' + (on ? ' on' : '')} aria-pressed={on} disabled={disabled} onClick={() => toggle(p.key)}>
+            {p.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 /**
- * Manages arcapp_authorized_users — ArcSite's entire access-control list: who may sign in at all,
- * AND whether they're an admin (can change Settings) or an editor (can't). `canEdit` here is
- * actually `isAdmin` from the caller (SettingsPanel.tsx) — managing this list is itself an
- * admin-only action, same reasoning as why an editor can't grant themselves adminship. Anyone not
- * on this list gets signed back out immediately after Google/magic-link auth succeeds, before ever
- * seeing the app at all — see src/lib/useCurrentUser.ts and AppShell.tsx's `!user` gate.
+ * Authorized users (Settings → first tab): arcapp_authorized_users, ArcSite's whole access list —
+ * who may sign in, whether they're an admin (can change Settings) or an editor, and which projects
+ * they can reach. Managing it is admin-only (`canEdit` is `isAdmin` from SettingsPanel). Anyone not
+ * on the list is signed straight back out after Google/magic-link auth (useCurrentUser.ts).
  */
 export default function AuthorizedUsersManager({ canEdit }: Props) {
   const listFn = useGetAuthorizedUsers()
@@ -62,293 +86,421 @@ export default function AuthorizedUsersManager({ canEdit }: Props) {
   const bulkFn = useBulkAddAuthorizedUsers()
   const deleteFn = useDeleteAuthorizedUser()
 
-  const [email, setEmail] = useState('')
-  const [name, setName] = useState('')
-  const [role, setRole] = useState<UserRole>('editor')
-  const [projectsDraft, setProjectsDraft] = useState<Set<string>>(new Set([ALL]))
-  const [formError, setFormError] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [roleSavingId, setRoleSavingId] = useState<string | null>(null)
-  const [projectsSavingId, setProjectsSavingId] = useState<string | null>(null)
-
+  const [selected, setSelected] = useState<Array<string | number>>([])
+  const [addOpen, setAddOpen] = useState(false)
   const [bulkOpen, setBulkOpen] = useState(false)
-  const [bulkText, setBulkText] = useState('')
-  const [bulkDefaultRole, setBulkDefaultRole] = useState<UserRole>('editor')
+  const [editId, setEditId] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState<string[] | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
-  const [bulkMsg, setBulkMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'q-hint' })
+  const [actionError, setActionError] = useState('')
 
-  // RLS only lets a non-editor read their OWN row (see policies.sql) — fetching this as a
-  // non-editor would just come back empty, which reads as "the list is empty" rather than "you
-  // can't see it," so don't even ask until canEdit is true.
+  // RLS only lets a non-admin read their own row (see policies.sql), so a non-admin would see a
+  // misleadingly short list — don't fetch until canEdit.
   useEffect(() => {
     if (canEdit) void listFn.trigger()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canEdit])
 
   const users = (listFn.data as AuthorizedUser[] | undefined) ?? []
-  const state = !canEdit ? 'hidden' : listFn.error ? 'error' : listFn.loading || !listFn.data ? 'loading' : 'ready'
+  const editing = users.find((u) => u.id === editId) ?? null
+  const reload = () => void listFn.trigger()
 
-  async function addUser() {
-    const trimmed = email.trim()
-    if (!trimmed) {
-      setFormError('An email is required.')
-      return
-    }
-    setSaving(true)
-    setFormError('')
-    try {
-      await saveFn.trigger({ email: trimmed, name: name.trim(), role, allowedProjects: fromProjectSet(projectsDraft) }).result
-      setEmail('')
-      setName('')
-      setRole('editor')
-      setProjectsDraft(new Set([ALL]))
-      void listFn.trigger()
-    } catch (err) {
-      setFormError('Failed to add: ' + (err instanceof Error ? err.message : String(err)))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const { parsed: bulkParsed, invalidCount: bulkInvalidCount } = parseBulkLines(bulkText, bulkDefaultRole)
-
-  async function addBulk() {
-    if (bulkParsed.length === 0) {
-      setBulkMsg({ text: 'Paste at least one line with a valid email.', cls: 'q-hint err' })
-      return
-    }
+  async function setRoleFor(ids: Array<string | number>, role: UserRole) {
     setBulkBusy(true)
-    setBulkMsg({ text: 'Adding…', cls: 'q-hint' })
+    setActionError('')
     try {
-      const { added, skipped } = await bulkFn.trigger({ entries: bulkParsed }).result
-      const parts = [`Added ${added.length}.`]
-      if (skipped.length) parts.push(`Skipped ${skipped.length} already on the list (${skipped.join(', ')}) — unchanged, not overwritten.`)
-      if (bulkInvalidCount) parts.push(`Ignored ${bulkInvalidCount} line(s) with no valid email.`)
-      setBulkMsg({ text: parts.join(' '), cls: added.length ? 'q-hint ok' : 'q-hint' })
-      if (added.length) setBulkText('')
-      void listFn.trigger()
+      for (const u of users.filter((x) => ids.includes(x.id) && x.role !== role)) {
+        await saveFn.trigger({ id: u.id, email: u.email, name: u.name, role, allowedProjects: u.allowedProjects }).result
+      }
+      setSelected([])
     } catch (err) {
-      setBulkMsg({ text: 'Failed: ' + (err instanceof Error ? err.message : String(err)), cls: 'q-hint err' })
+      setActionError('Couldn’t change role: ' + errText(err))
     } finally {
       setBulkBusy(false)
+      reload()
     }
   }
 
-  async function changeRole(u: AuthorizedUser, nextRole: UserRole) {
-    if (nextRole === u.role) return
-    setRoleSavingId(u.id)
+  async function removeIds(ids: string[]) {
+    setBulkBusy(true)
+    setActionError('')
     try {
-      await saveFn.trigger({ id: u.id, email: u.email, name: u.name, role: nextRole, allowedProjects: u.allowedProjects }).result
-      void listFn.trigger()
+      for (const id of ids) await deleteFn.trigger({ id }).result
+      setSelected([])
+      setConfirmRemove(null)
+      if (editId && ids.includes(editId)) setEditId(null)
     } catch (err) {
-      window.alert('Failed to change role: ' + (err instanceof Error ? err.message : String(err)))
+      setActionError('Couldn’t remove: ' + errText(err))
+      setConfirmRemove(null)
     } finally {
-      setRoleSavingId(null)
+      setBulkBusy(false)
+      reload()
     }
   }
 
-  async function changeProjects(u: AuthorizedUser, nextProjects: ProjectKey[] | null) {
-    setProjectsSavingId(u.id)
+  const columns: Column<AuthorizedUser>[] = [
+    {
+      key: 'email',
+      label: 'Email',
+      render: (u) => (
+        <span className="stack-s" style={{ gap: 0 }}>
+          <span>{u.email}</span>
+          {u.name && <span className="muted">{u.name}</span>}
+        </span>
+      ),
+      sortValue: (u) => u.email.toLowerCase(),
+    },
+    { key: 'role', label: 'Role', render: (u) => (u.role === 'admin' ? 'Admin' : 'Editor'), sortValue: (u) => u.role },
+    { key: 'proj', label: 'Projects', sortable: false, render: (u) => projectsText(u.allowedProjects) },
+    {
+      key: 'edit',
+      label: '',
+      sortable: false,
+      align: 'right',
+      width: 72,
+      render: (u) => (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Edit ${u.email}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            setEditId(u.id)
+          }}
+        >
+          <Icon name="edit" size={18} />
+        </button>
+      ),
+    },
+  ]
+
+  return (
+    <>
+      <div className="between">
+        <h2 className="h2">Authorized users</h2>
+        {canEdit && (
+          <div className="row">
+            <button type="button" className="btn btn-outline" onClick={() => setBulkOpen(true)}>
+              Bulk add
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => setAddOpen(true)}>
+              <Icon name="plus" size={16} />
+              Add person
+            </button>
+          </div>
+        )}
+      </div>
+
+      {!canEdit ? (
+        <Notice>Only admins can see the authorized users list. Ask a project admin if someone needs access.</Notice>
+      ) : listFn.error ? (
+        <EmptyState tone="error">
+          Couldn’t load authorized users ({listFn.error}).{' '}
+          <button type="button" className="link-btn" onClick={reload}>
+            Retry
+          </button>
+        </EmptyState>
+      ) : listFn.loading && !listFn.data ? (
+        <EmptyState>Loading authorized users…</EmptyState>
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={users}
+          getRowId={(u) => u.id}
+          selectable
+          selected={selected}
+          onSelectionChange={setSelected}
+          bulkActions={[
+            { label: bulkBusy ? 'Working…' : 'Make admin', onClick: (ids) => void setRoleFor(ids, 'admin') },
+            { label: 'Make editor', onClick: (ids) => void setRoleFor(ids, 'editor') },
+            { label: 'Remove', onClick: (ids) => setConfirmRemove(ids.map(String)) },
+          ]}
+          defaultSort={{ key: 'email', dir: 'asc' }}
+          caption="Authorized users"
+          empty="No authorized users yet. Nobody can sign in until at least one is added."
+        />
+      )}
+      {actionError && <Notice warn>{actionError}</Notice>}
+      <span className="muted">
+        Admins can change Settings, including this list; editors can do everything else. Project limits are enforced in the database as well as in the screens. Bulk add
+        never overwrites someone already listed.
+      </span>
+
+      {addOpen && (
+        <AddPersonModal
+          onClose={() => setAddOpen(false)}
+          onSave={async (input) => {
+            await saveFn.trigger(input).result
+            reload()
+          }}
+        />
+      )}
+
+      {bulkOpen && (
+        <BulkAddModal
+          onClose={() => setBulkOpen(false)}
+          onAdd={async (entries) => {
+            const res = await bulkFn.trigger({ entries }).result
+            reload()
+            return res
+          }}
+        />
+      )}
+
+      {editing && (
+        <EditPersonDrawer
+          key={editing.id}
+          user={editing}
+          onClose={() => setEditId(null)}
+          onSave={async (input) => {
+            await saveFn.trigger({ id: editing.id, email: editing.email, ...input }).result
+            reload()
+          }}
+          onRemove={() => setConfirmRemove([editing.id])}
+        />
+      )}
+
+      {confirmRemove && (
+        <Modal
+          title={confirmRemove.length === 1 ? 'Remove person?' : `Remove ${confirmRemove.length} people?`}
+          onClose={() => setConfirmRemove(null)}
+          footer={
+            <div className="row">
+              <button type="button" className="btn btn-outline" disabled={bulkBusy} onClick={() => setConfirmRemove(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" style={{ background: '#d64545', color: '#fff' }} disabled={bulkBusy} onClick={() => void removeIds(confirmRemove)}>
+                {bulkBusy ? 'Removing…' : 'Remove'}
+              </button>
+            </div>
+          }
+        >
+          <p style={{ margin: 0 }}>
+            {users
+              .filter((u) => confirmRemove.includes(u.id))
+              .map((u) => u.email)
+              .join(', ')}{' '}
+            will no longer be able to sign in to ArcSite.
+          </p>
+        </Modal>
+      )}
+    </>
+  )
+}
+
+function AddPersonModal({
+  onClose,
+  onSave,
+}: {
+  onClose: () => void
+  onSave: (input: { email: string; name: string; role: UserRole; allowedProjects: ProjectKey[] | null }) => Promise<void>
+}) {
+  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [role, setRole] = useState<UserRole>('editor')
+  const [projects, setProjects] = useState<ProjectKey[] | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function save() {
+    const trimmed = email.trim()
+    if (!trimmed.includes('@')) {
+      setError('Enter a valid email address.')
+      return
+    }
+    setBusy(true)
+    setError('')
     try {
-      await saveFn.trigger({ id: u.id, email: u.email, name: u.name, role: u.role, allowedProjects: nextProjects }).result
-      void listFn.trigger()
+      await onSave({ email: trimmed, name: name.trim(), role, allowedProjects: projects })
+      onClose()
     } catch (err) {
-      window.alert('Failed to change project access: ' + (err instanceof Error ? err.message : String(err)))
-    } finally {
-      setProjectsSavingId(null)
-    }
-  }
-
-  async function confirmDelete(id: string) {
-    setSaving(true)
-    try {
-      await deleteFn.trigger({ id }).result
-      setDeleteId(null)
-      void listFn.trigger()
-    } catch {
-      /* keep confirm open */
-    } finally {
-      setSaving(false)
+      setError('Couldn’t add: ' + errText(err))
+      setBusy(false)
     }
   }
 
   return (
-    <div style={{ marginTop: 26 }}>
-      <p className="wf-subtitle">Authorized Users</p>
-      <div className="q-hint" style={{ marginTop: 0, marginBottom: 12 }}>
-        Only these emails can sign in to ArcSite at all (Google or magic link) — this list, each
-        person's role, and which projects they can reach is the entire access-control model for the
-        site now. <b style={{ color: 'var(--text)' }}>Admin</b> can change Settings (including this list); <b style={{ color: 'var(--text)' }}>Editor</b> can
-        do everything else but not that. <b style={{ color: 'var(--text)' }}>Projects</b> defaults to All — narrow it to
-        keep someone out of a project's data and off its switcher entirely.
+    <Modal
+      title="Add person"
+      onClose={onClose}
+      width={560}
+      footer={
+        <div className="row">
+          <button type="button" className="btn btn-outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy || !email.trim()} onClick={() => void save()}>
+            {busy ? 'Adding…' : 'Add person'}
+          </button>
+        </div>
+      }
+    >
+      <div className="stack">
+        <Field label="Email" htmlFor="au-email">
+          <input id="au-email" className="input" type="email" autoComplete="off" placeholder="name@criticalarccx.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label="Name (optional)" htmlFor="au-name">
+          <input id="au-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <div className="field">
+          <span className="flabel">Role</span>
+          <Seg options={ROLE_OPTS} value={role} onChange={setRole} label="Role" />
+        </div>
+        <div className="field">
+          <span className="flabel">Projects</span>
+          <ProjectsPicker value={projects} onChange={setProjects} />
+          <span className="muted">Narrow this to keep someone out of a project’s data and off its switcher.</span>
+        </div>
+        {error && <Notice warn>{error}</Notice>}
       </div>
+    </Modal>
+  )
+}
 
-      {!canEdit && (
-        <div className="q-hint">
-          Sign in as an admin to view or manage this list — it&apos;s not readable otherwise, by
-          design.
+function BulkAddModal({
+  onClose,
+  onAdd,
+}: {
+  onClose: () => void
+  onAdd: (entries: ParsedLine[]) => Promise<{ added: string[]; skipped: string[] }>
+}) {
+  const [text, setText] = useState('')
+  const [defaultRole, setDefaultRole] = useState<UserRole>('editor')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null)
+  const { parsed, invalidCount } = parseBulkLines(text, defaultRole)
+
+  async function add() {
+    if (parsed.length === 0) {
+      setMsg({ text: 'Paste at least one line with a valid email.', err: true })
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const { added, skipped } = await onAdd(parsed)
+      const parts = [`Added ${added.length}.`]
+      if (skipped.length) parts.push(`Skipped ${skipped.length} already on the list (${skipped.join(', ')}), unchanged.`)
+      if (invalidCount) parts.push(`Ignored ${invalidCount} line(s) with no valid email.`)
+      setMsg({ text: parts.join(' '), err: false })
+      if (added.length) setText('')
+    } catch (err) {
+      setMsg({ text: 'Failed: ' + errText(err), err: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      title="Bulk add"
+      onClose={onClose}
+      width={640}
+      hint={`${parsed.length} valid line${parsed.length === 1 ? '' : 's'}${invalidCount ? `, ${invalidCount} without a valid email` : ''}`}
+      footer={
+        <div className="row">
+          <button type="button" className="btn btn-outline" disabled={busy} onClick={onClose}>
+            Close
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy || parsed.length === 0} onClick={() => void add()}>
+            {busy ? 'Adding…' : `Add ${parsed.length || ''} ${parsed.length === 1 ? 'person' : 'people'}`}
+          </button>
         </div>
-      )}
+      }
+    >
+      <div className="stack">
+        <span className="muted">
+          One person per line: <code>email</code>, <code>email, name</code> or <code>email, name, role</code> (role must read “admin” or “editor”, otherwise the default
+          below applies). Paste straight from a spreadsheet; comma or tab separated both work. Someone already on the list is left untouched. Bulk-added people can reach
+          every project; narrow that per person afterwards.
+        </span>
+        <Field label="People" htmlFor="au-bulk">
+          <textarea
+            id="au-bulk"
+            className="input"
+            rows={8}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={'jane@criticalarccx.com, Jane Smith, editor\njohn@criticalarccx.com'}
+            style={{ fontFamily: "ui-monospace,'Roboto Mono',Menlo,monospace", fontSize: 13 }}
+          />
+        </Field>
+        <div className="field">
+          <span className="flabel">Default role</span>
+          <Seg options={ROLE_OPTS} value={defaultRole} onChange={setDefaultRole} label="Default role" />
+        </div>
+        {msg && (msg.err ? <Notice warn>{msg.text}</Notice> : <Notice>{msg.text}</Notice>)}
+      </div>
+    </Modal>
+  )
+}
 
-      {canEdit && (
+function EditPersonDrawer({
+  user,
+  onClose,
+  onSave,
+  onRemove,
+}: {
+  user: AuthorizedUser
+  onClose: () => void
+  onSave: (input: { name: string; role: UserRole; allowedProjects: ProjectKey[] | null }) => Promise<void>
+  onRemove: () => void
+}) {
+  const [name, setName] = useState(user.name)
+  const [role, setRole] = useState<UserRole>(user.role)
+  const [projects, setProjects] = useState<ProjectKey[] | null>(user.allowedProjects)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const dirty =
+    name.trim() !== user.name ||
+    role !== user.role ||
+    JSON.stringify(projects ? [...projects].sort() : null) !== JSON.stringify(user.allowedProjects ? [...user.allowedProjects].sort() : null)
+
+  async function save() {
+    setBusy(true)
+    setError('')
+    try {
+      await onSave({ name: name.trim(), role, allowedProjects: projects })
+      onClose()
+    } catch (err) {
+      setError('Couldn’t save: ' + errText(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Drawer
+      title={user.email}
+      sub={user.role === 'admin' ? 'Admin' : 'Editor'}
+      onClose={onClose}
+      footer={
         <>
-          <div className="seal-row3" style={{ gridTemplateColumns: '1.1fr 1fr auto auto', marginBottom: 8 }}>
-            <input type="email" placeholder="email@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <input type="text" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
-            <select value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
-              <option value="editor">Editor</option>
-              <option value="admin">Admin</option>
-            </select>
-            <button
-              className="seal-add-btn"
-              style={{ width: 'auto', margin: 0, padding: '0 16px', display: 'flex', alignItems: 'center', gap: 6 }}
-              disabled={saving}
-              onClick={addUser}
-            >
-              <Plus style={{ width: 14, height: 14 }} /> Add
-            </button>
-          </div>
-          <div style={{ marginBottom: 8 }}>
-            <FilterButtonGroup
-              label="Projects"
-              options={PROJECT_OPTIONS}
-              selected={projectsDraft}
-              onToggle={(v) => setProjectsDraft((s) => toggleFilterValue(s, v))}
-            />
-          </div>
-          {formError && <div className="q-hint err">{formError}</div>}
-
-          <button
-            type="button"
-            className="wf-btn"
-            style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: bulkOpen ? 10 : 16 }}
-            onClick={() => setBulkOpen((v) => !v)}
-          >
-            <Users style={{ width: 13, height: 13 }} />
-            {bulkOpen ? 'Hide bulk add' : 'Bulk add'}
+          <button type="button" className="btn btn-outline" style={{ marginRight: 'auto', color: '#d64545' }} disabled={busy} onClick={onRemove}>
+            <Icon name="trash" size={16} />
+            Remove
           </button>
-
-          {bulkOpen && (
-            <div className="wf-form" style={{ marginBottom: 16 }}>
-              <div className="q-hint" style={{ marginTop: 0 }}>
-                One person per line: <code>email</code>, <code>email, name</code>, or{' '}
-                <code>email, name, role</code> (role must read &quot;admin&quot; or &quot;editor&quot;, else the
-                default below applies) — paste straight from a spreadsheet column, comma or tab
-                separated both work. An email already on the list is left untouched, not
-                overwritten. Bulk-added people start with access to all projects — narrow that
-                per-person below afterward if needed.
-              </div>
-              <textarea
-                value={bulkText}
-                onChange={(e) => setBulkText(e.target.value)}
-                placeholder={'jane@company.com, Jane Smith, editor\njohn@company.com'}
-                rows={6}
-                style={{ width: '100%', fontFamily: 'var(--font-mono, monospace)', fontSize: 13, marginBottom: 8 }}
-              />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className="q-hint" style={{ margin: 0 }}>
-                    Default role (when a line doesn&apos;t specify one):
-                  </span>
-                  <select value={bulkDefaultRole} onChange={(e) => setBulkDefaultRole(e.target.value as UserRole)}>
-                    <option value="editor">Editor</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                </label>
-                <span className="q-hint" style={{ margin: 0 }}>
-                  {bulkParsed.length} valid line{bulkParsed.length === 1 ? '' : 's'}
-                  {bulkInvalidCount ? `, ${bulkInvalidCount} without a valid email` : ''}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="seal-submit-btn"
-                style={{ maxWidth: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                disabled={bulkBusy || bulkParsed.length === 0}
-                onClick={addBulk}
-              >
-                <Plus style={{ width: 15, height: 15 }} />
-                {bulkBusy ? 'Adding…' : `Add ${bulkParsed.length || ''} ${bulkParsed.length === 1 ? 'person' : 'people'}`}
-              </button>
-              {bulkMsg.text && <div className={bulkMsg.cls}>{bulkMsg.text}</div>}
-            </div>
-          )}
+          <button type="button" className="btn btn-outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy || !dirty} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
         </>
-      )}
-
-      {state === 'loading' && <div className="q-hint">Loading…</div>}
-      {state === 'error' && (
-        <div className="table-error" style={{ padding: '12px 0' }}>
-          Couldn&apos;t load authorized users ({listFn.error}).
-          <br />
-          <button className="retry-btn" onClick={() => void listFn.trigger()}>
-            Retry
-          </button>
-        </div>
-      )}
-      {state === 'ready' && (
-        <div className="wf-order-list">
-          {users.length === 0 ? (
-            <div className="wf-order-empty">No authorized users yet — nobody can sign in until at least one is added.</div>
-          ) : (
-            users.map((u) => (
-              <div className="wf-order-item" key={u.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
-                  <span className="wf-order-label">
-                    {u.email}
-                    {u.name ? <span className="q-hint" style={{ margin: '0 0 0 8px' }}>{u.name}</span> : null}
-                  </span>
-                  {canEdit ? (
-                    <select
-                      value={u.role}
-                      disabled={roleSavingId === u.id}
-                      onChange={(e) => void changeRole(u, e.target.value as UserRole)}
-                      style={{ marginRight: 8 }}
-                    >
-                      <option value="editor">Editor</option>
-                      <option value="admin">Admin</option>
-                    </select>
-                  ) : (
-                    <span className="tag norm" style={{ marginRight: 8 }}>
-                      {u.role === 'admin' ? 'Admin' : 'Editor'}
-                    </span>
-                  )}
-                  {canEdit &&
-                    (deleteId === u.id ? (
-                      <div className="wf-confirm">
-                        Remove?
-                        <button className="wf-btn danger" disabled={saving} onClick={() => confirmDelete(u.id)}>
-                          {saving ? '…' : 'Yes'}
-                        </button>
-                        <button className="wf-btn" disabled={saving} onClick={() => setDeleteId(null)}>
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button className="wf-remove" title="Remove" onClick={() => setDeleteId(u.id)}>
-                        <Trash2 style={{ width: 14, height: 14 }} />
-                      </button>
-                    ))}
-                </div>
-                {canEdit ? (
-                  <FilterButtonGroup
-                    label="Projects"
-                    options={PROJECT_OPTIONS}
-                    selected={toProjectSet(u.allowedProjects)}
-                    onToggle={(v) => void changeProjects(u, fromProjectSet(toggleFilterValue(toProjectSet(u.allowedProjects), v)))}
-                  />
-                ) : (
-                  <div className="q-hint" style={{ margin: 0 }}>
-                    Projects: {u.allowedProjects === null ? 'All' : u.allowedProjects.join(', ')}
-                  </div>
-                )}
-                {projectsSavingId === u.id && <span className="q-hint">Saving…</span>}
-              </div>
-            ))
-          )}
-        </div>
-      )}
-    </div>
+      }
+    >
+      <Field label="Name" htmlFor="au-edit-name">
+        <input id="au-edit-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <div className="field">
+        <span className="flabel">Role</span>
+        <Seg options={ROLE_OPTS} value={role} onChange={setRole} label="Role" />
+      </div>
+      <div className="field">
+        <span className="flabel">Projects</span>
+        <ProjectsPicker value={projects} onChange={setProjects} />
+      </div>
+      {error && <Notice warn>{error}</Notice>}
+    </Drawer>
   )
 }

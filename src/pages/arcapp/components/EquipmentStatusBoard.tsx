@@ -1,174 +1,140 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { EquipmentTrackerConfig } from '../../../lib/api'
-import type { AssetCard, BoardGroup, CardItem, PhaseLevel } from '../lib/equipmentTracker'
+import { StatusBadge } from '../../../arclab/ui'
+import { currentPhase, phaseBadgeStatus, phaseCount, type BoardGroup, type EqAsset, type PhaseLevel } from '../lib/equipmentTracker'
 
-/** Cards drawn per column before a "Show more" button. A big site has well over a thousand
- * assets, and most of them pile into one column. */
+/** Cards drawn per column (or per grid) before a "Show more" button. A big site has well over a
+ * thousand assets, and most of them pile into one column. */
 const PAGE_SIZE = 60
 
 type Props = {
-  cards: AssetCard[]
+  assets: EqAsset[]
   levels: PhaseLevel[]
   config: EquipmentTrackerConfig
+  selectedId: string | null
+  onSelect: (id: string) => void
+}
+
+export function phaseTitle(level: BoardGroup, config: EquipmentTrackerConfig): string {
+  if (level === 'Complete') return 'Complete'
+  const h = config.customHeaders
+  return (level === 'L2' ? h.l2Phase : level === 'L3' ? h.l3Phase : h.l4Phase) || level
+}
+
+function issueText(a: EqAsset): string {
+  const g = a.card.openGatingIssues.length
+  const n = a.card.openNonGatingIssues.length
+  return `${g} gating · ${n} non-gating issue${n === 1 ? '' : 's'}`
+}
+
+function useShown(dep: unknown) {
+  const [shown, setShown] = useState(PAGE_SIZE)
+  // A new filter or search starts back at the first page.
+  useEffect(() => setShown(PAGE_SIZE), [dep])
+  return [shown, () => setShown((n) => n + PAGE_SIZE)] as const
+}
+
+function MoreButton({ total, shown, onMore }: { total: number; shown: number; onMore: () => void }) {
+  if (total <= shown) return null
+  return (
+    <button type="button" className="btn btn-outline" style={{ width: '100%' }} onClick={onMore}>
+      Show {Math.min(PAGE_SIZE, total - shown)} more of {total - shown}
+    </button>
+  )
 }
 
 /**
- * ARC-324: the Equipment Status Tracker as one card per asset, in columns by the commissioning
- * phase the asset is in now (L2, L3, L4, Complete). Grouping comes from buildAssetCards in
- * lib/equipmentTracker.ts. EquipmentTrackerPanel applies the filters and search before passing
- * cards in, so this component only lays them out.
+ * ARC-324 / ArcLab "Board" view: one card per asset, in columns by the commissioning phase the
+ * asset is in now (L2, L3, L4, Complete). Grouping comes from buildAssetCards in
+ * lib/equipmentTracker.ts; the panel applies filters and search before passing assets in.
+ * Picking a card opens the asset's details panel.
  */
-export default function EquipmentStatusBoard({ cards, levels, config }: Props) {
+export default function EquipmentStatusBoard({ assets, levels, config, selectedId, onSelect }: Props) {
   const groups: BoardGroup[] = [...levels, 'Complete']
   const byGroup = useMemo(() => {
-    const map = new Map<BoardGroup, AssetCard[]>(groups.map((g) => [g, []]))
-    for (const c of cards) map.get(c.group)?.push(c)
+    const map = new Map<BoardGroup, EqAsset[]>(groups.map((g) => [g, []]))
+    for (const a of assets) map.get(a.card.group)?.push(a)
     return map
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards, levels.join(',')])
-
-  const titles: Record<BoardGroup, string> = {
-    L2: config.customHeaders.l2Phase || 'L2',
-    L3: config.customHeaders.l3Phase || 'L3',
-    L4: config.customHeaders.l4Phase || 'L4',
-    Complete: 'Complete',
-  }
+  }, [assets, levels.join(',')])
 
   return (
-    <div className="eq-board" style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(260px, 1fr))` }}>
+    <div className="ecols" style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
       {groups.map((g) => (
-        <BoardColumn key={g} title={titles[g]} group={g} cards={byGroup.get(g) ?? []} />
+        <BoardColumn key={g} title={phaseTitle(g, config)} assets={byGroup.get(g) ?? []} selectedId={selectedId} onSelect={onSelect} />
       ))}
     </div>
   )
 }
 
-function BoardColumn({ title, group, cards }: { title: string; group: BoardGroup; cards: AssetCard[] }) {
-  const [shown, setShown] = useState(PAGE_SIZE)
-  // A new filter or search starts the column back at its first page.
-  useEffect(() => setShown(PAGE_SIZE), [cards])
-
+function BoardColumn({ title, assets, selectedId, onSelect }: { title: string; assets: EqAsset[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  const [shown, more] = useShown(assets)
   return (
-    <section className={`eq-board-col eq-board-col-${group.toLowerCase()}`} aria-label={`${title}: ${cards.length} assets`}>
-      <header className="eq-board-col-header">
-        <span className="eq-board-col-title">{title}</span>
-        <span className="eq-board-col-count">{cards.length}</span>
-      </header>
-      <div className="eq-board-cards">
-        {cards.length === 0 && <div className="kanban-empty">No assets.</div>}
-        {cards.slice(0, shown).map((c, i) => (
-          <AssetCardView key={(c.asset || 'asset') + i} card={c} />
-        ))}
-        {cards.length > shown && (
-          <button type="button" className="eq-board-more" onClick={() => setShown((n) => n + PAGE_SIZE)}>
-            Show {Math.min(PAGE_SIZE, cards.length - shown)} more of {cards.length - shown}
-          </button>
-        )}
+    <section className="ecol" aria-label={`${title}: ${assets.length} assets`}>
+      <div className="kcol-h" style={{ padding: '0 4px' }}>
+        <span>{title}</span>
+        <span className="cnt-chip">{assets.length}</span>
       </div>
+      {assets.length === 0 && <span className="muted" style={{ padding: '0 4px' }}>No assets.</span>}
+      {assets.slice(0, shown).map((a) => {
+        const on = a.id === selectedId
+        const hasIss = a.card.openGatingIssues.length + a.card.openNonGatingIssues.length > 0
+        return (
+          <button
+            key={a.id}
+            type="button"
+            className={'ecard ecard-btn' + (on ? ' sel' : '')}
+            onClick={() => onSelect(a.id)}
+            aria-pressed={on}
+            aria-label={`${a.card.asset || 'Asset'} details`}
+          >
+            <div className="between">
+              <b className="mono">{a.card.asset || '(no tag)'}</b>
+              <span className="muted">{a.card.area}</span>
+            </div>
+            {a.card.phases.map((p) => (
+              <div className="lv" key={p.level}>
+                <b>{p.level}</b>
+                <StatusBadge status={phaseBadgeStatus(p)} label={p.status} size="compact" />
+                <span className="mono" title={p.level === 'L4' ? 'Tests done / total' : 'Checklists done / total'}>
+                  {phaseCount(p).text}
+                </span>
+              </div>
+            ))}
+            {hasIss && <span className="open-flag">{issueText(a)}</span>}
+          </button>
+        )
+      })}
+      <MoreButton total={assets.length} shown={shown} onMore={more} />
     </section>
   )
 }
 
-function AssetCardView({ card }: { card: AssetCard }) {
-  const [open, setOpen] = useState(false)
-  const gating = card.openGatingIssues.length
-  const nonGating = card.openNonGatingIssues.length
-  const hasDetails = card.phases.some((p) => p.gates.length || p.openSupport.length) || gating > 0 || nonGating > 0
-
+/** ArcLab "Cards" view: a flat grid of asset cards showing the current phase. */
+export function EquipmentCardGrid({ assets, selectedId, onSelect }: Omit<Props, 'levels' | 'config'>) {
+  const [shown, more] = useShown(assets)
+  if (!assets.length) return <div className="surface muted">No assets match the current filters.</div>
   return (
-    <article className="eq-card">
-      <header className="eq-card-head">
-        <div className="eq-card-asset">
-          {card.link ? (
-            <a href={card.link} target="_blank" rel="noreferrer">
-              {card.asset || '(no tag)'}
-            </a>
-          ) : (
-            card.asset || '(no tag)'
-          )}
-        </div>
-        {card.area && <div className="eq-card-area">{card.area}</div>}
-      </header>
-
-      <ul className="eq-card-phases">
-        {card.phases.map((p) => (
-          <li key={p.level} className={p.level === card.group ? 'eq-card-phase current' : 'eq-card-phase'}>
-            <span className="eq-card-phase-level">{p.level}</span>
-            {p.applicable ? (
-              <span className="eq-card-pill" style={p.style} title={p.status}>
-                {p.status}
+    <div className="stack">
+      <div className="as-grid4">
+        {assets.slice(0, shown).map((a) => {
+          const on = a.id === selectedId
+          const cp = currentPhase(a.card)
+          const hasIss = a.card.openGatingIssues.length + a.card.openNonGatingIssues.length > 0
+          return (
+            <button key={a.id} type="button" className={'gcard' + (on ? ' sel' : '')} onClick={() => onSelect(a.id)} aria-pressed={on}>
+              <span className="between" style={{ width: '100%' }}>
+                <span className="tag">{a.card.asset || '(no tag)'}</span>
+                {cp && <StatusBadge status={phaseBadgeStatus(cp)} label={`${cp.level} · ${cp.status}`} size="compact" />}
               </span>
-            ) : (
-              <span className="eq-card-pill na" title="This phase doesn't apply to this asset">
-                {p.status}
-              </span>
-            )}
-            {p.totalSupport > 0 && (
-              <span className="eq-card-phase-count" title={`${p.openSupport.length} of ${p.totalSupport} ${p.level === 'L4' ? 'tests' : 'checklists'} still open`}>
-                {p.openSupport.length}/{p.totalSupport} open
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-
-      <div className="eq-card-foot">
-        <span className={gating ? 'eq-card-issues gating' : 'eq-card-issues'}>
-          {gating} gating
-        </span>
-        <span className={nonGating ? 'eq-card-issues nongating' : 'eq-card-issues'}>
-          {nonGating} non-gating
-        </span>
-        <span className="eq-card-issues-label">open issues</span>
-        {hasDetails && (
-          <button type="button" className="eq-card-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-            {open ? <ChevronDown /> : <ChevronRight />}
-            Details
-          </button>
-        )}
+              <b className="gc-t">{a.card.area || 'No area'}</b>
+              <span className="muted">{a.card.phases.map((p) => `${p.level} ${phaseCount(p).text}`).join(' · ')}</span>
+              {hasIss && <span className="muted gc-m">{issueText(a)}</span>}
+            </button>
+          )
+        })}
       </div>
-
-      {open && (
-        <div className="eq-card-details">
-          {card.phases.map((p) =>
-            p.gates.length || p.openSupport.length ? (
-              <div key={p.level} className="eq-card-detail-group">
-                {p.gates.length > 0 && <ItemList label={`${p.level} gate`} items={p.gates} />}
-                {p.openSupport.length > 0 && <ItemList label={`${p.level} open ${p.level === 'L4' ? 'tests' : 'CHKs'}`} items={p.openSupport} />}
-              </div>
-            ) : null,
-          )}
-          {gating > 0 && <ItemList label="Open gating issues" items={card.openGatingIssues} />}
-          {nonGating > 0 && <ItemList label="Open non-gating issues" items={card.openNonGatingIssues} />}
-        </div>
-      )}
-    </article>
-  )
-}
-
-function ItemList({ label, items }: { label: string; items: CardItem[] }) {
-  return (
-    <div className="eq-card-items">
-      <div className="eq-card-items-label">{label}</div>
-      <div className="eq-card-chips">
-        {items.map((it, i) => (
-          <span key={it.id + i} className="eq-card-chip" title={it.status ? `${it.id}: ${it.status}` : it.id}>
-            {it.link ? (
-              <a href={it.link} target="_blank" rel="noreferrer">
-                {it.id}
-              </a>
-            ) : (
-              it.id
-            )}
-            {it.status && (
-              <span className="eq-card-chip-status" style={it.style}>
-                {it.status}
-              </span>
-            )}
-          </span>
-        ))}
-      </div>
+      <MoreButton total={assets.length} shown={shown} onMore={more} />
     </div>
   )
 }

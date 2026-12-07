@@ -1,62 +1,73 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useOutletContext } from 'react-router-dom'
-import { ChevronDown, ChevronUp, Eraser, FileDown, Filter, RefreshCw, Search as SearchIcon, Settings as SettingsIcon } from 'lucide-react'
 import { useGetEquipmentTrackerData } from '../../../lib/api'
-import type { EqPhaseRule, EquipmentTrackerConfig, EquipmentTrackerRow } from '../../../lib/api'
+import { loadPhaseEvents, syncPhaseEvents, type PhaseEvent, type PhaseEventsResult } from '../../../lib/equipmentPhaseEvents'
 import { CURRENT_PROJECT } from '../../../lib/project'
+import ModuleBand from '../../../arclab/ModuleBand'
+import { DataTable, EmptyState, Icon, Notice, Seg, StatusBadge, type Column } from '../../../arclab/ui'
 import {
   buildAssetCards,
   combineOpenIssues,
   computeMaxCols,
   computeRowFilterValues,
-  getDynamicStyle,
-  parseStackedCell,
-  type CellType,
-  type CombinedOpen,
+  phaseBadgeStatus,
+  phaseCount,
+  sheetPhaseDates,
+  type EqAsset,
   type MaxCols,
   type PhaseLevel,
 } from '../lib/equipmentTracker'
-import EquipmentStatusBoard from './EquipmentStatusBoard'
+import EquipmentStatusBoard, { EquipmentCardGrid, phaseTitle } from './EquipmentStatusBoard'
+import EquipmentAssetDrawer from './EquipmentAssetDrawer'
+import { EquipmentCalendarView, EquipmentChecklistsView, EquipmentMatrixView, type CalEvent, type Expanded } from './EquipmentViews'
 import EquipmentTrackerPdfModal from './EquipmentTrackerPdfModal'
 import EquipmentTrackerSettingsModal from './EquipmentTrackerSettingsModal'
 import ModuleSettingsSection from './ModuleSettingsSection'
 import { Field } from './SettingsControls'
 import type { ShellContext } from '../ShellContext'
+import './equipmentTracker.css'
 
-const GATE_W = 100
-const CELL_W = 100
-const SUMMARY_W = 190
-
-type PhaseKey = 'l2' | 'l3' | 'l4'
-type ExpandState = Record<PhaseKey | 'iss', boolean>
-
-type RowMeta = {
-  row: EquipmentTrackerRow
-  filterValues: ReturnType<typeof computeRowFilterValues>
-  issuesOpen: CombinedOpen
-}
-
-type ViewMode = 'cards' | 'grid'
+type ViewMode = 'board' | 'cards' | 'list' | 'checklists' | 'matrix' | 'calendar'
+const VIEWS: Array<{ value: ViewMode; label: string }> = [
+  { value: 'board', label: 'Board' },
+  { value: 'cards', label: 'Cards' },
+  { value: 'list', label: 'List' },
+  { value: 'checklists', label: 'Checklists' },
+  { value: 'matrix', label: 'Matrix' },
+  { value: 'calendar', label: 'Calendar' },
+]
 const VIEW_STORAGE_KEY = 'arcsite_eq_tracker_view'
 
 function readStoredView(): ViewMode {
   try {
-    return localStorage.getItem(VIEW_STORAGE_KEY) === 'grid' ? 'grid' : 'cards'
+    const v = localStorage.getItem(VIEW_STORAGE_KEY)
+    // Before the redesign the two views were 'cards' (the phase board) and 'grid'.
+    if (v === 'grid') return 'matrix'
+    if (v === 'cards' || !v) return 'board'
+    return VIEWS.some((o) => o.value === v) ? (v as ViewMode) : 'board'
   } catch {
-    return 'cards'
+    return 'board'
+  }
+}
+function storeView(v: ViewMode) {
+  try {
+    localStorage.setItem(VIEW_STORAGE_KEY, v)
+  } catch {
+    // Storage blocked (private window etc.): the choice just isn't remembered.
   }
 }
 
-const COLUMN_LABELS = ['Asset', 'Area', 'L2 Gate', 'L2 Status', 'L3 Gate', 'L3 Status', 'L4 Gate', 'L4 Status', 'Open Issues']
+const COLUMN_LABELS = ['Asset', 'Area', 'L2 Gate', 'L2 Status', 'L3 Gate', 'L3 Status', 'L4 Gate', 'L4 Status', 'Open gating issues']
+
+type Hidden = Record<'L2' | 'L3' | 'L4' | 'Issues', boolean>
 
 /**
- * Equipment Status Tracker grid — ported from LaunchPad's equipment-tracker-view.js (see that
- * file's header comment for the full backstory). Reads the same periodically-synced Supabase
- * tables LaunchPad's own tracker reads. System Config + Phase Rules Engine (EquipmentTrackerSettingsModal)
- * mirror LaunchPad's own Settings modal in full as of 2026-10-29 — see the Equipment Status
- * Tracker section in api.ts for why Phase Rules specifically need an Apps Script round trip to
- * actually take effect, not just a Supabase write.
+ * Equipment Status Tracker (ArcLab redesign). Reads the same periodically-synced Supabase tables
+ * LaunchPad's own tracker reads (see the Equipment Status Tracker section in api.ts), and shows
+ * them as Board / Cards / List / Checklists / Matrix / Calendar views with a right-side details
+ * panel per asset. System Config + Phase Rules Engine (EquipmentTrackerSettingsModal) mirror
+ * LaunchPad's own Settings modal.
  */
 export default function EquipmentTrackerPanel() {
   const ctx = useOutletContext<ShellContext>()
@@ -66,24 +77,24 @@ export default function EquipmentTrackerPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const rows = fn.data?.rows ?? []
-  const phaseRules = fn.data?.phaseRules ?? []
+  const rows = useMemo(() => fn.data?.rows ?? [], [fn.data])
+  const phaseRules = useMemo(() => fn.data?.phaseRules ?? [], [fn.data])
   const config = fn.data?.config
   const syncedAt = fn.data?.syncedAt ?? null
-  const state = fn.error ? 'error' : fn.loading || !fn.data ? 'loading' : 'ready'
+  const state = fn.error ? 'error' : fn.loading && !fn.data ? 'loading' : !fn.data ? 'loading' : 'ready'
 
-  const [expanded, setExpanded] = useState<ExpandState>({ l2: false, l3: false, l4: false, iss: false })
+  const [view, setView] = useState<ViewMode>(readStoredView)
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [activeFilters, setActiveFilters] = useState<Record<number, Set<string>>>({})
   const [filterCol, setFilterCol] = useState<number | null>(null)
   const [filterAnchor, setFilterAnchor] = useState<{ top: number; left: number } | null>(null)
-  const [search, setSearch] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [searchIndex, setSearchIndex] = useState(0)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [hidden, setHidden] = useState<Hidden>({ L2: false, L3: false, L4: false, Issues: false })
+  const [expanded, setExpanded] = useState<Expanded>({ l2: false, l3: false, l4: false, iss: false })
   const [pdfOpen, setPdfOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [configModalOpen, setConfigModalOpen] = useState(false)
-  const [view, setView] = useState<ViewMode>(readStoredView)
-  const rowRefs = useRef(new Map<RowMeta, HTMLDivElement>())
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search.trim().toLowerCase()), 220)
@@ -92,66 +103,8 @@ export default function EquipmentTrackerPanel() {
 
   const maxCols: MaxCols = useMemo(() => computeMaxCols(rows), [rows])
 
-  const rowsWithMeta: RowMeta[] = useMemo(() => {
-    if (!config) return []
-    return rows.map((row) => ({
-      row,
-      filterValues: computeRowFilterValues(row, maxCols, config),
-      issuesOpen: combineOpenIssues(row, maxCols.iss, config),
-    }))
-  }, [rows, maxCols, config])
-
-  const activeFilterCols = Object.keys(activeFilters)
-
-  const visibleRows: RowMeta[] = useMemo(() => {
-    if (!activeFilterCols.length) return rowsWithMeta
-    return rowsWithMeta.filter((m) => activeFilterCols.every((c) => activeFilters[Number(c)].has(m.filterValues[Number(c)])))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowsWithMeta, activeFilters])
-
-  const searchMatches: RowMeta[] = useMemo(() => {
-    if (!debouncedSearch) return []
-    return visibleRows.filter((m) => {
-      for (const v of m.filterValues) if (v && v.toLowerCase().includes(debouncedSearch)) return true
-      for (const v of Object.values(m.row)) if (v && String(v).toLowerCase().includes(debouncedSearch)) return true
-      return false
-    })
-  }, [visibleRows, debouncedSearch])
-
-  useEffect(() => {
-    setSearchIndex(0)
-  }, [debouncedSearch, activeFilters])
-
-  useEffect(() => {
-    if (view !== 'grid' || !searchMatches.length) return
-    const match = searchMatches[Math.min(searchIndex, searchMatches.length - 1)]
-    if (!match) return
-    const el = rowRefs.current.get(match)
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' })
-
-    const needsExpand: Partial<ExpandState> = {}
-    for (const [key, val] of Object.entries(match.row)) {
-      if (!val || !String(val).toLowerCase().includes(debouncedSearch)) continue
-      if (key.startsWith('L2 Support')) needsExpand.l2 = true
-      if (key.startsWith('L3 Support')) needsExpand.l3 = true
-      if (key.startsWith('L4 Support')) needsExpand.l4 = true
-      if (key.startsWith('Issue')) needsExpand.iss = true
-    }
-    if (Object.keys(needsExpand).length) setExpanded((e) => ({ ...e, ...needsExpand }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchIndex, searchMatches, view])
-
-  function changeView(next: ViewMode) {
-    setView(next)
-    try {
-      localStorage.setItem(VIEW_STORAGE_KEY, next)
-    } catch {
-      // Storage blocked (private window etc.): the choice just isn't remembered.
-    }
-  }
-
-  // Card view: search narrows the cards instead of stepping through matches the way the grid does.
-  const cardLevels: PhaseLevel[] = useMemo(() => {
+  // Phases this project shows at all (System Config can switch a phase off entirely).
+  const levels: PhaseLevel[] = useMemo(() => {
     if (!config) return []
     const out: PhaseLevel[] = []
     if (!(config.showL2Gate === false && config.showL2Supp === false)) out.push('L2')
@@ -160,45 +113,77 @@ export default function EquipmentTrackerPanel() {
     return out
   }, [config])
 
-  const cards = useMemo(() => {
-    if (!config || view !== 'cards') return []
-    return buildAssetCards(
-      (debouncedSearch ? searchMatches : visibleRows).map((m) => m.row),
-      maxCols,
-      cardLevels,
-      config,
-      phaseRules,
-    )
-  }, [config, view, debouncedSearch, searchMatches, visibleRows, maxCols, cardLevels, phaseRules])
-
-  function navigateSearch(dir: number) {
-    if (!searchMatches.length) return
-    setSearchIndex((i) => {
-      let next = i + dir
-      if (next < 0) next = searchMatches.length - 1
-      if (next >= searchMatches.length) next = 0
-      return next
+  const allAssets: EqAsset[] = useMemo(() => {
+    if (!config) return []
+    const cards = buildAssetCards(rows, maxCols, levels, config, phaseRules)
+    const seen = new Set<string>()
+    return rows.map((row, i) => {
+      const tag = String(row['Asset'] ?? '').trim()
+      const id = tag && !seen.has(tag) ? tag : `${tag || 'row'}#${i}`
+      seen.add(id)
+      return { id, row, card: cards[i], filterValues: computeRowFilterValues(row, maxCols, config), issuesOpen: combineOpenIssues(row, maxCols.iss, config) }
     })
+  }, [rows, maxCols, levels, config, phaseRules])
+
+  const activeFilterCols = Object.keys(activeFilters).map(Number)
+
+  const filtered: EqAsset[] = useMemo(() => {
+    if (!activeFilterCols.length) return allAssets
+    return allAssets.filter((a) => activeFilterCols.every((c) => activeFilters[c].has(a.filterValues[c])))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allAssets, activeFilters])
+
+  const visible: EqAsset[] = useMemo(() => {
+    if (!debouncedSearch) return filtered
+    return filtered.filter((a) => {
+      for (const v of a.filterValues) if (v && v.toLowerCase().includes(debouncedSearch)) return true
+      for (const v of Object.values(a.row)) if (v && String(v).toLowerCase().includes(debouncedSearch)) return true
+      return false
+    })
+  }, [filtered, debouncedSearch])
+
+  // Matrix view: a search hit inside a supporting checklist or issue opens that level's detail
+  // columns so the match is actually on screen (as the old grid's "find instance" did).
+  useEffect(() => {
+    if (view !== 'matrix' || !debouncedSearch || !visible.length) return
+    const need: Partial<Expanded> = {}
+    for (const a of visible.slice(0, 50)) {
+      for (const [key, val] of Object.entries(a.row)) {
+        if (!val || !String(val).toLowerCase().includes(debouncedSearch)) continue
+        if (key.startsWith('L2 Support')) need.l2 = true
+        if (key.startsWith('L3 Support')) need.l3 = true
+        if (key.startsWith('L4 Support')) need.l4 = true
+        if (key.startsWith('Issue')) need.iss = true
+      }
+    }
+    if (Object.keys(need).length) setExpanded((e) => ({ ...e, ...need }))
+  }, [view, debouncedSearch, visible])
+
+  const selected = useMemo(() => (selectedId ? (allAssets.find((a) => a.id === selectedId) ?? null) : null), [allAssets, selectedId])
+  const pick = useCallback((id: string) => setSelectedId((cur) => (cur === id ? null : id)), [])
+  const closeDetail = useCallback(() => setSelectedId(null), [])
+
+  function changeView(next: ViewMode) {
+    setView(next)
+    storeView(next)
   }
 
-  function toggleExpand(key: PhaseKey | 'iss') {
-    setExpanded((e) => ({ ...e, [key]: !e[key] }))
-  }
+  /* ---------- column filters (shared by every view; set from the Matrix headers and the Area select) ---------- */
 
   function availableValuesForColumn(colIndex: number): string[] {
     const values = new Set<string>()
-    for (const m of rowsWithMeta) {
+    for (const a of allAssets) {
       let passes = true
       for (const c of activeFilterCols) {
-        if (Number(c) === colIndex) continue
-        if (!activeFilters[Number(c)].has(m.filterValues[Number(c)])) {
+        if (c === colIndex) continue
+        if (!activeFilters[c].has(a.filterValues[c])) {
           passes = false
           break
         }
       }
-      if (passes) values.add(m.filterValues[colIndex])
+      if (passes) values.add(a.filterValues[colIndex])
     }
-    return Array.from(values).sort()
+    return Array.from(values).sort((x, y) => x.localeCompare(y, undefined, { numeric: true }))
   }
 
   function openFilter(e: React.MouseEvent, colIndex: number) {
@@ -210,16 +195,16 @@ export default function EquipmentTrackerPanel() {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
     let left = rect.left - 120
     if (left < 10) left = 10
-    if (left + 220 > window.innerWidth) left = window.innerWidth - 220
-    setFilterAnchor({ top: rect.bottom + 5, left })
+    if (left + 260 > window.innerWidth) left = window.innerWidth - 260
+    setFilterAnchor({ top: rect.bottom + 6, left })
     setFilterCol(colIndex)
   }
 
-  function applyFilter(colIndex: number, selected: Set<string>, available: string[]) {
+  function applyFilter(colIndex: number, sel: Set<string>, available: string[]) {
     setActiveFilters((prev) => {
       const next = { ...prev }
-      if (selected.size === available.length) delete next[colIndex]
-      else next[colIndex] = selected
+      if (sel.size === available.length) delete next[colIndex]
+      else next[colIndex] = sel
       return next
     })
     setFilterCol(null)
@@ -234,521 +219,354 @@ export default function EquipmentTrackerPanel() {
     setFilterCol(null)
   }
 
-  function clearAllFilters() {
-    setActiveFilters({})
+  const filterIcon = (col: number) => {
+    const active = !!activeFilters[col]
+    return (
+      <button
+        type="button"
+        onClick={(e) => openFilter(e, col)}
+        aria-label={`Filter ${COLUMN_LABELS[col]}`}
+        title={active ? `Filtered: ${COLUMN_LABELS[col]}` : `Filter ${COLUMN_LABELS[col]}`}
+        aria-pressed={active}
+        style={{
+          all: 'unset',
+          cursor: 'pointer',
+          display: 'inline-flex',
+          padding: 2,
+          borderRadius: 4,
+          color: active ? '#4ebd4f' : 'inherit',
+          opacity: active ? 1 : 0.6,
+        }}
+      >
+        <Icon name="filter" size={13} />
+      </button>
+    )
   }
+
+  const areas = useMemo(() => Array.from(new Set(allAssets.map((a) => a.filterValues[1]))).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })), [allAssets])
+  const areaFilter = activeFilters[1]
+  const areaValue = !areaFilter ? '' : areaFilter.size === 1 ? Array.from(areaFilter)[0] : '__multi'
+  function onAreaChange(v: string) {
+    if (v === '__multi') return
+    setActiveFilters((prev) => {
+      const next = { ...prev }
+      if (!v) delete next[1]
+      else next[1] = new Set([v])
+      return next
+    })
+  }
+
+  /* ---------- calendar: phase completion dates ---------- */
+
+  const [phaseEvents, setPhaseEvents] = useState<PhaseEventsResult | null>(null)
+  const syncedOnce = useRef<string | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    loadPhaseEvents()
+      .then((r) => !cancelled && setPhaseEvents(r))
+      .catch((e: unknown) => !cancelled && setPhaseEvents({ available: true, events: [], error: e instanceof Error ? e.message : String(e) }))
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Record newly completed (and reopened) phases once per loaded snapshot. Only an authorized
+  // user can write; anyone else just sees the dates already recorded.
+  useEffect(() => {
+    if (!phaseEvents?.available || phaseEvents.error || !fn.data || !ctx.canEdit || !allAssets.length) return
+    const stamp = `${fn.data.syncedAt ?? ''}|${allAssets.length}`
+    if (syncedOnce.current === stamp) return
+    syncedOnce.current = stamp
+    const observed = allAssets.flatMap((a) => a.card.phases.map((p) => ({ asset: a.card.asset, level: p.level, applicable: p.applicable, complete: p.complete })))
+    syncPhaseEvents(observed, phaseEvents.events, fn.data.syncedAt)
+      .then((events) => {
+        if (events !== phaseEvents.events) setPhaseEvents({ available: true, events })
+      })
+      .catch(() => {
+        // Not allowed to write (or a transient failure): keep showing the dates already stored.
+      })
+  }, [phaseEvents, fn.data, ctx.canEdit, allAssets])
+
+  const calEvents: CalEvent[] = useMemo(() => {
+    if (view !== 'calendar') return []
+    const stored = new Map<string, PhaseEvent>()
+    for (const e of phaseEvents?.events ?? []) if (!e.backfilled) stored.set(`${e.asset}\u0000${e.level}`, e)
+    const out: CalEvent[] = []
+    for (const a of visible) {
+      const fromSheet = sheetPhaseDates(a.row)
+      for (const p of a.card.phases) {
+        if (!p.complete) continue
+        const date = fromSheet[p.level] ?? stored.get(`${a.card.asset}\u0000${p.level}`)?.completedOn
+        if (date) out.push({ assetId: a.id, asset: a.card.asset || '(no tag)', level: p.level, date })
+      }
+    }
+    return out
+  }, [view, visible, phaseEvents])
+
+  const backfilledCount = useMemo(() => (phaseEvents?.events ?? []).filter((e) => e.backfilled).length, [phaseEvents])
+
+  const calendarNotice = !phaseEvents ? null : !phaseEvents.available ? (
+    <Notice warn>
+      Completion dates aren&apos;t being recorded yet for this project. An admin needs to run <span className="mono">supabase/equipment-phase-events.sql</span> in
+      Supabase; until then the calendar stays empty.
+    </Notice>
+  ) : phaseEvents.error ? (
+    <Notice warn>Couldn&apos;t load completion dates ({phaseEvents.error}).</Notice>
+  ) : (
+    <Notice>
+      The tracker sheet has no completion dates, so each event is the day ArcSite first saw that phase complete in a sheet sync.
+      {backfilledCount > 0 && ` ${backfilledCount.toLocaleString()} phases were already complete when recording started and aren’t shown.`}
+    </Notice>
+  )
+
+  /* ---------- list view ---------- */
+
+  type ListRow = { id: string; a: EqAsset; asset: string; area: string; phase: string; openChk: number; gating: number; nonGating: number }
+  const listRows: ListRow[] = useMemo(
+    () =>
+      view !== 'list'
+        ? []
+        : visible.map((a) => ({
+            id: a.id,
+            a,
+            asset: a.card.asset,
+            area: a.card.area,
+            phase: a.card.group === 'Complete' ? 'Complete' : a.card.group,
+            openChk: a.card.phases.reduce((n, p) => n + p.openSupport.length, 0),
+            gating: a.card.openGatingIssues.length,
+            nonGating: a.card.openNonGatingIssues.length,
+          })),
+    [view, visible],
+  )
+  const listCols: Column<ListRow>[] = useMemo(() => {
+    const phaseCol = (l: PhaseLevel): Column<ListRow> => ({
+      key: l,
+      label: l,
+      sortable: false,
+      render: (r) => {
+        const p = r.a.card.phases.find((x) => x.level === l)
+        return p ? <StatusBadge status={phaseBadgeStatus(p)} label={`${p.status}${phaseCount(p).total ? ` · ${phaseCount(p).text}` : ''}`} size="compact" /> : null
+      },
+    })
+    return [
+      { key: 'asset', label: 'Asset', type: 'id', sortable: true },
+      { key: 'area', label: config?.customHeaders.areaPrefix || 'Area', sortable: true },
+      { key: 'phase', label: 'Current phase', sortable: true },
+      ...levels.map(phaseCol),
+      { key: 'openChk', label: 'Open CHK', type: 'number', align: 'right', sortable: true },
+      { key: 'gating', label: 'Gating ISS', type: 'number', align: 'right', sortable: true },
+      { key: 'nonGating', label: 'Non-gating ISS', type: 'number', align: 'right', sortable: true },
+    ]
+  }, [levels, config])
+
+  /* ---------- render ---------- */
+
+  const refreshBtn = (
+    <button type="button" className="btn btn-outline" onClick={() => void fn.trigger()} disabled={fn.loading} aria-label="Refresh">
+      <Icon name="refresh" size={16} />
+      {fn.loading ? 'Refreshing…' : 'Refresh'}
+    </button>
+  )
+
+  const moduleSettings = (
+    <ModuleSettingsSection open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <Field
+        label="Equipment Tracker — Apps Script Web App URL"
+        hint="This project's own dedicated Equipment Tracker deployment's /exec URL (separate from the shared CxAlloy script) — needed so Phase Rules saved from System config actually sync to the Sheet instead of just sitting in Supabase."
+        initial={ctx.equipmentTrackerScriptUrl}
+        canEdit={ctx.isAdmin}
+        loading={ctx.settingsLoading}
+        onSave={(v) => ctx.onSaveSetting('equipment_tracker_script_url', v)}
+      />
+    </ModuleSettingsSection>
+  )
 
   if (state !== 'ready' || !config) {
     return (
-      <section className="panel" id="equipment-tracker">
-        <div className="panel-header">
-          <div className="panel-header-left">
-            <h2 className="panel-title">Equipment Status Tracker</h2>
-            <span className="panel-count">—</span>
-          </div>
-          <div className="panel-header-right">
-            <button className={fn.loading ? 'icon-btn spin' : 'icon-btn'} title="Refresh" onClick={() => void fn.trigger()} aria-label="Refresh">
-              <RefreshCw />
-            </button>
-          </div>
-        </div>
-        <div className="panel-body">
-          {state === 'loading' && <div className="q-hint">Loading…</div>}
+      <>
+        <ModuleBand id="equipment" actions={refreshBtn} />
+        <section className="surface">
+          {state === 'loading' && <EmptyState>Loading the Equipment Tracker…</EmptyState>}
           {state === 'error' && (
-            <div className="table-error" style={{ padding: '16px 0' }}>
-              Couldn&apos;t load the Equipment Status Tracker ({fn.error}).
-              <br />
-              <button className="retry-btn" onClick={() => void fn.trigger()}>
+            <div className="stack" style={{ alignItems: 'center' }}>
+              <EmptyState tone="error">Couldn&apos;t load the Equipment Status Tracker ({fn.error}).</EmptyState>
+              <button type="button" className="btn btn-primary" onClick={() => void fn.trigger()}>
                 Retry
               </button>
             </div>
           )}
-        </div>
-      </section>
+        </section>
+        {moduleSettings}
+      </>
     )
   }
 
-  const l2Visible = !(config.showL2Gate === false && config.showL2Supp === false)
-  const l3Visible = !(config.showL3Gate === false && config.showL3Supp === false)
-  const l4Visible = !(config.showL4Gate === false && config.showL4Supp === false)
-
-  function groupWidth(gateShown: boolean, gateCount: number, suppShown: boolean, suppCount: number, isExpanded: boolean): number {
-    const gateW = gateShown ? gateCount * GATE_W : 0
-    const suppW = isExpanded && suppShown ? suppCount * CELL_W : 0
-    return gateW + SUMMARY_W + suppW
-  }
-
-  const l2Width = groupWidth(config.showL2Gate !== false, maxCols.l2Gate, config.showL2Supp !== false, maxCols.l2, expanded.l2)
-  const l3Width = groupWidth(config.showL3Gate !== false, maxCols.l3Gate, config.showL3Supp !== false, maxCols.l3, expanded.l3)
-  const l4Width = groupWidth(config.showL4Gate !== false, maxCols.l4Gate, config.showL4Supp !== false, maxCols.l4, expanded.l4)
-  const issWidth = SUMMARY_W + (expanded.iss ? maxCols.iss * CELL_W : 0)
-
+  const shownLevels = levels.filter((l) => !hidden[l])
+  const showIssues = !hidden.Issues
   const hasFilters = activeFilterCols.length > 0
   const activeAvailable = filterCol !== null ? availableValuesForColumn(filterCol) : []
-
-  // Reassigned so TS keeps the non-undefined narrowing from the early-return guard above inside
-  // these nested function declarations — it doesn't carry `config` itself into their closures.
-  const cfg = config
-
-  function renderGateCells(row: EquipmentTrackerRow, level: 'L2' | 'L3' | 'L4', count: number, type: CellType) {
-    const out = []
-    for (let i = 1; i <= count; i++) {
-      const val = row[`${level} Gate CL ${i}`]
-      const link = row[`${level} Gate CL ${i}_Link`]
-      out.push(<StackedCell key={i} val={val} link={link} type={type} config={cfg} phaseRules={phaseRules} className="eq-gate-cell" />)
-    }
-    return out
-  }
-
-  function renderSupportCells(row: EquipmentTrackerRow, level: 'L2' | 'L3' | 'L4', count: number, type: CellType) {
-    const out = []
-    for (let i = 1; i <= count; i++) {
-      const val = row[`${level} Support CL ${i}`]
-      const link = row[`${level} Support CL ${i}_Link`]
-      out.push(<StackedCell key={i} val={val} link={link} type={type} config={cfg} phaseRules={phaseRules} className="eq-supp-cell" />)
-    }
-    return out
-  }
-
-  function renderIssueCells(row: EquipmentTrackerRow, count: number) {
-    const out = []
-    for (let i = 1; i <= count; i++) {
-      const val = row[`Issue ${i}`]
-      const link = row[`Issue ${i}_Link`]
-      out.push(<StackedCell key={i} val={val} link={link} type="issue" config={cfg} phaseRules={phaseRules} className="eq-iss-cell" />)
-    }
-    return out
-  }
+  const toggleGroups: Array<keyof Hidden> = [...levels, 'Issues']
 
   return (
-    <section className="panel eq-panel" id="equipment-tracker">
-      <div className="panel-header">
-        <div className="panel-header-left">
-          <h2 className="panel-title">Equipment Status Tracker</h2>
-          <span className="panel-count">
-            {visibleRows.length === rows.length ? `${rows.length} assets` : `${visibleRows.length} of ${rows.length} assets`}
+    <>
+      <ModuleBand
+        id="equipment"
+        actions={
+          <>
+            <button type="button" className="btn btn-outline" onClick={() => setPdfOpen(true)}>
+              <Icon name="download" size={16} />
+              Export PDF
+            </button>
+            {ctx.isAdmin && (
+              <button type="button" className="btn btn-outline" onClick={() => setConfigModalOpen(true)}>
+                <Icon name="settings" size={16} />
+                System config
+              </button>
+            )}
+            {refreshBtn}
+          </>
+        }
+      />
+
+      <div className="row">
+        <Seg options={VIEWS} value={view} onChange={changeView} label="View" />
+        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
+          <label htmlFor="eq-q" className="dd-sr">
+            Search assets
+          </label>
+          <span style={{ position: 'absolute', left: 12, top: 11, color: 'var(--neutrals-lightmode-light-mode-Textsecondary)' }}>
+            <Icon name="search" size={18} />
           </span>
+          <input id="eq-q" className="input" type="search" placeholder="Search assets, checklists, issues" value={search} onChange={(e) => setSearch(e.target.value)} style={{ paddingLeft: 38 }} />
+        </div>
+        <label htmlFor="eq-area" className="dd-sr">
+          {config.customHeaders.areaPrefix || 'Area'}
+        </label>
+        <select id="eq-area" className="input" style={{ width: 'auto', minWidth: 200 }} value={areaValue} onChange={(e) => onAreaChange(e.target.value)}>
+          <option value="">All {(config.customHeaders.areaPrefix || 'area').toLowerCase()}s</option>
+          {areaValue === '__multi' && <option value="__multi">{areaFilter?.size} selected</option>}
+          {areas.map((a) => (
+            <option key={a} value={a}>
+              {a || '(Blank)'}
+            </option>
+          ))}
+        </select>
+        {hasFilters && (
+          <button type="button" className="btn btn-outline" onClick={() => setActiveFilters({})}>
+            <Icon name="close" size={16} />
+            Clear filters ({activeFilterCols.length})
+          </button>
+        )}
+        <span className="muted" style={{ marginLeft: 'auto' }}>
+          {visible.length === allAssets.length ? `${allAssets.length.toLocaleString()} assets` : `${visible.length.toLocaleString()} of ${allAssets.length.toLocaleString()} assets`}
           {syncedAt && (
-            <span className="eq-synced" title={new Date(syncedAt).toLocaleString()}>
-              Synced {timeAgo(syncedAt)}
+            <span title={new Date(syncedAt).toLocaleString()}>
+              {' · '}Synced {timeAgo(syncedAt)}
             </span>
           )}
-        </div>
-        <div className="panel-header-right" style={{ gap: 10 }}>
-          <div className="eq-search">
-            <SearchIcon />
-            <input
-              type="text"
-              placeholder={view === 'cards' ? 'Filter assets…' : 'Find instance…'}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label={view === 'cards' ? 'Filter assets' : 'Find instance'}
-            />
-            {view === 'grid' ? (
-              <>
-                <span className="eq-search-count">{searchMatches.length ? `${searchIndex + 1}/${searchMatches.length}` : '0/0'}</span>
-                <button type="button" onClick={() => navigateSearch(-1)} aria-label="Previous match">
-                  <ChevronUp />
-                </button>
-                <button type="button" onClick={() => navigateSearch(1)} aria-label="Next match">
-                  <ChevronDown />
-                </button>
-              </>
-            ) : (
-              debouncedSearch && <span className="eq-search-count">{searchMatches.length}</span>
-            )}
-          </div>
-          {view === 'cards' && (
-            <button type="button" className={activeFilters[1] ? 'panel-action-btn active' : 'panel-action-btn'} onClick={(e) => openFilter(e, 1)}>
-              <Filter style={{ width: 14, height: 14 }} />
-              {config.customHeaders.areaPrefix || 'Area'}
-            </button>
-          )}
-          {hasFilters && (
-            <button type="button" className="panel-action-btn" onClick={clearAllFilters}>
-              <Eraser style={{ width: 14, height: 14 }} />
-              Clear Filters
-            </button>
-          )}
-          <button type="button" className="panel-action-btn" onClick={() => setPdfOpen(true)}>
-            <FileDown style={{ width: 14, height: 14 }} />
-            Export PDF
-          </button>
-          {ctx.isAdmin && config && (
-            <button type="button" className="wf-btn" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setConfigModalOpen(true)}>
-              <SettingsIcon style={{ width: 13, height: 13 }} />
-              System Config
-            </button>
-          )}
-          <button className={fn.loading ? 'icon-btn spin' : 'icon-btn'} title="Refresh" onClick={() => void fn.trigger()} aria-label="Refresh">
-            <RefreshCw />
-          </button>
-        </div>
-      </div>
-      <div className="eq-subbar">
-        <div className="sync-note">
-          {view === 'cards'
-            ? 'One card per asset, in the phase it’s in now. A phase counts as finished when its status matches a Cx Complete or Closed status in System Config.'
-            : 'Mirrors LaunchPad’s own Equipment Status Tracker (L2/L3/L4 phase tracking, synced from the project sheet).'}
-        </div>
-        <div className="ts-filter-group">
-          <span className="ts-filter-label">View:</span>
-          <button type="button" className={`ts-filter-btn${view === 'cards' ? ' active' : ''}`} onClick={() => changeView('cards')} aria-pressed={view === 'cards'}>
-            Cards
-          </button>
-          <button type="button" className={`ts-filter-btn${view === 'grid' ? ' active' : ''}`} onClick={() => changeView('grid')} aria-pressed={view === 'grid'}>
-            Grid
-          </button>
-        </div>
-      </div>
-      <div style={{ padding: '0 20px 12px' }}>
-        <ModuleSettingsSection open={settingsOpen} onOpenChange={setSettingsOpen}>
-          <Field
-            label="Equipment Tracker — Apps Script Web App URL"
-            hint="This project's own dedicated Equipment Tracker deployment's /exec URL (separate from the shared CxAlloy script) — needed so Phase Rules saved from System Config actually sync to the Sheet instead of just sitting in Supabase."
-            initial={ctx.equipmentTrackerScriptUrl}
-            canEdit={ctx.isAdmin}
-            loading={ctx.settingsLoading}
-            onSave={(v) => ctx.onSaveSetting('equipment_tracker_script_url', v)}
-          />
-        </ModuleSettingsSection>
+        </span>
       </div>
 
-      {view === 'cards' && (
-        <div className="panel-body eq-board-body">
-          <EquipmentStatusBoard cards={cards} levels={cardLevels} config={config} />
+      {(view === 'checklists' || view === 'matrix') && (
+        <div role="group" aria-label="Show column groups" className="row">
+          <span className="lbl" style={{ marginRight: 4 }}>
+            Show
+          </span>
+          {toggleGroups.map((g) => (
+            <button
+              key={g}
+              type="button"
+              className={'btn btn-outline toggle' + (hidden[g] ? '' : ' on')}
+              style={{ minHeight: 36 }}
+              aria-pressed={!hidden[g]}
+              onClick={() => setHidden((h) => ({ ...h, [g]: !h[g] }))}
+            >
+              {g}
+            </button>
+          ))}
         </div>
       )}
 
-      {view === 'grid' && (
-      <div className="panel-body no-pad">
-        <div className="eq-scroll">
-          <div className="eq-header-sticky">
-            <div className="eq-group-bar">
-              <div className="eq-group-cell eq-frozen-group">Asset Details</div>
-              <div className="eq-phase-gap" />
-              {l2Visible && (
-                <div className="eq-group-cell" style={{ width: l2Width, minWidth: l2Width }}>
-                  {config.customHeaders.l2Phase}
-                </div>
-              )}
-              {l2Visible && <div className="eq-phase-gap" />}
-              {l3Visible && (
-                <div className="eq-group-cell" style={{ width: l3Width, minWidth: l3Width }}>
-                  {config.customHeaders.l3Phase}
-                </div>
-              )}
-              {l3Visible && <div className="eq-phase-gap" />}
-              {l4Visible && (
-                <div className="eq-group-cell" style={{ width: l4Width, minWidth: l4Width }}>
-                  {config.customHeaders.l4Phase}
-                </div>
-              )}
-              {l4Visible && <div className="eq-phase-gap" />}
-              <div className="eq-group-cell eq-group-issues" style={{ width: issWidth, minWidth: issWidth }}>
-                {config.customHeaders.issPhase}
-              </div>
-            </div>
-
-            <div className="eq-col-header-row">
-              <div className="eq-frozen-combined eq-header-cell">
-                <div className="eq-asset-part-header">
-                  <span>Asset</span>
-                  <FilterIcon col={0} active={!!activeFilters[0]} onClick={openFilter} />
-                </div>
-                <div className="eq-area-part-header">
-                  <span>{config.customHeaders.areaPrefix}</span>
-                  <FilterIcon col={1} active={!!activeFilters[1]} onClick={openFilter} />
-                </div>
-              </div>
-              <div className="eq-phase-gap" />
-
-              {l2Visible && (
-                <>
-                  {config.showL2Gate !== false &&
-                    Array.from({ length: maxCols.l2Gate }).map((_, i) => (
-                      <div key={i} className="eq-gate-cell eq-header-cell">
-                        <span>{maxCols.l2Gate > 1 ? `${config.customHeaders.l2Gate} ${i + 1}` : config.customHeaders.l2Gate}</span>
-                        {i === 0 && <FilterIcon col={2} active={!!activeFilters[2]} onClick={openFilter} />}
-                      </div>
-                    ))}
-                  <div className="eq-summary-cell eq-header-cell">
-                    <span>{config.customHeaders.l2Status}</span>
-                    <FilterIcon col={3} active={!!activeFilters[3]} onClick={openFilter} />
-                    {maxCols.l2 > 0 && config.showL2Supp !== false && <ExpandBtn active={expanded.l2} onClick={() => toggleExpand('l2')} />}
-                  </div>
-                  {expanded.l2 &&
-                    config.showL2Supp !== false &&
-                    Array.from({ length: maxCols.l2 }).map((_, i) => (
-                      <div key={i} className="eq-supp-cell eq-header-cell">
-                        Supp {i + 1}
-                      </div>
-                    ))}
-                  <div className="eq-phase-gap" />
-                </>
-              )}
-
-              {l3Visible && (
-                <>
-                  {config.showL3Gate !== false &&
-                    Array.from({ length: maxCols.l3Gate }).map((_, i) => (
-                      <div key={i} className="eq-gate-cell eq-header-cell">
-                        <span>{maxCols.l3Gate > 1 ? `${config.customHeaders.l3Gate} ${i + 1}` : config.customHeaders.l3Gate}</span>
-                        {i === 0 && <FilterIcon col={4} active={!!activeFilters[4]} onClick={openFilter} />}
-                      </div>
-                    ))}
-                  <div className="eq-summary-cell eq-header-cell">
-                    <span>{config.customHeaders.l3Status}</span>
-                    <FilterIcon col={5} active={!!activeFilters[5]} onClick={openFilter} />
-                    {maxCols.l3 > 0 && config.showL3Supp !== false && <ExpandBtn active={expanded.l3} onClick={() => toggleExpand('l3')} />}
-                  </div>
-                  {expanded.l3 &&
-                    config.showL3Supp !== false &&
-                    Array.from({ length: maxCols.l3 }).map((_, i) => (
-                      <div key={i} className="eq-supp-cell eq-header-cell">
-                        Supp {i + 1}
-                      </div>
-                    ))}
-                  <div className="eq-phase-gap" />
-                </>
-              )}
-
-              {l4Visible && (
-                <>
-                  {config.showL4Gate !== false &&
-                    Array.from({ length: maxCols.l4Gate }).map((_, i) => (
-                      <div key={i} className="eq-gate-cell eq-header-cell">
-                        <span>{maxCols.l4Gate > 1 ? `${config.customHeaders.l4Gate} ${i + 1}` : config.customHeaders.l4Gate}</span>
-                        {i === 0 && <FilterIcon col={6} active={!!activeFilters[6]} onClick={openFilter} />}
-                      </div>
-                    ))}
-                  <div className="eq-summary-cell eq-header-cell">
-                    <span>{config.customHeaders.l4Status}</span>
-                    <FilterIcon col={7} active={!!activeFilters[7]} onClick={openFilter} />
-                    {maxCols.l4 > 0 && config.showL4Supp !== false && <ExpandBtn active={expanded.l4} onClick={() => toggleExpand('l4')} />}
-                  </div>
-                  {expanded.l4 &&
-                    config.showL4Supp !== false &&
-                    Array.from({ length: maxCols.l4 }).map((_, i) => (
-                      <div key={i} className="eq-supp-cell eq-header-cell">
-                        Supp {i + 1}
-                      </div>
-                    ))}
-                  <div className="eq-phase-gap" />
-                </>
-              )}
-
-              <div className="eq-summary-cell eq-header-cell">
-                <span>{config.customHeaders.issStatus}</span>
-                <FilterIcon col={8} active={!!activeFilters[8]} onClick={openFilter} />
-                {maxCols.iss > 0 && <ExpandBtn active={expanded.iss} onClick={() => toggleExpand('iss')} />}
-              </div>
-              {expanded.iss &&
-                Array.from({ length: maxCols.iss }).map((_, i) => (
-                  <div key={i} className="eq-iss-cell eq-header-cell">
-                    Iss {i + 1}
-                  </div>
-                ))}
-            </div>
-          </div>
-
-          <div className="eq-rows">
-            {visibleRows.length === 0 && <div className="table-empty">No assets match the current filters.</div>}
-            {visibleRows.map((m) => {
-              const isCurrentMatch = searchMatches.length > 0 && searchMatches[Math.min(searchIndex, searchMatches.length - 1)] === m
-              const { row, issuesOpen } = m
-              return (
-                <div
-                  key={row['Asset'] || Math.random()}
-                  className={`eq-row${isCurrentMatch ? ' eq-row-highlight' : ''}`}
-                  ref={(el) => {
-                    if (el) rowRefs.current.set(m, el)
-                    else rowRefs.current.delete(m)
-                  }}
-                >
-                  <div className="eq-frozen-combined">
-                    <div className="eq-asset-part">
-                      {row['Asset_Link'] ? (
-                        <a href={row['Asset_Link']} target="_blank" rel="noreferrer" className="eq-asset-link">
-                          {row['Asset']}
-                        </a>
-                      ) : (
-                        row['Asset']
-                      )}
-                    </div>
-                    <div className="eq-area-part">{row['Area'] || 'N/A'}</div>
-                  </div>
-                  <div className="eq-phase-gap" />
-
-                  {l2Visible && (
-                    <>
-                      {config.showL2Gate !== false && renderGateCells(row, 'L2', maxCols.l2Gate, 'checklist')}
-                      <div className="eq-summary-cell" style={getDynamicStyle(config, phaseRules, row['L2 Overall Status'], 'checklist', true)}>
-                        {row['L2 Overall Status'] || 'N/A'}
-                      </div>
-                      {expanded.l2 && config.showL2Supp !== false && renderSupportCells(row, 'L2', maxCols.l2, 'checklist')}
-                      <div className="eq-phase-gap" />
-                    </>
-                  )}
-
-                  {l3Visible && (
-                    <>
-                      {config.showL3Gate !== false && renderGateCells(row, 'L3', maxCols.l3Gate, 'checklist')}
-                      <div className="eq-summary-cell" style={getDynamicStyle(config, phaseRules, row['L3 Overall Status'], 'checklist', true)}>
-                        {row['L3 Overall Status'] || 'N/A'}
-                      </div>
-                      {expanded.l3 && config.showL3Supp !== false && renderSupportCells(row, 'L3', maxCols.l3, 'checklist')}
-                      <div className="eq-phase-gap" />
-                    </>
-                  )}
-
-                  {l4Visible && (
-                    <>
-                      {config.showL4Gate !== false && renderGateCells(row, 'L4', maxCols.l4Gate, 'test')}
-                      <div className="eq-summary-cell" style={getDynamicStyle(config, phaseRules, row['L4 Overall Status'], 'test', true)}>
-                        {row['L4 Overall Status'] || 'N/A'}
-                      </div>
-                      {expanded.l4 && config.showL4Supp !== false && renderSupportCells(row, 'L4', maxCols.l4, 'test')}
-                      <div className="eq-phase-gap" />
-                    </>
-                  )}
-
-                  <div className="eq-summary-cell" style={getDynamicStyle(config, phaseRules, issuesOpen.items.length, 'issue', false)}>
-                    <OpenChips items={issuesOpen.items} />
-                  </div>
-                  {expanded.iss && renderIssueCells(row, maxCols.iss)}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      </div>
+      {view === 'board' && <EquipmentStatusBoard assets={visible} levels={levels} config={config} selectedId={selectedId} onSelect={pick} />}
+      {view === 'cards' && <EquipmentCardGrid assets={visible} selectedId={selectedId} onSelect={pick} />}
+      {view === 'list' && (
+        <DataTable
+          columns={listCols}
+          rows={listRows}
+          caption="Equipment"
+          onRowClick={(r) => pick(r.id)}
+          activeRowId={selectedId}
+          empty="No assets match the current filters."
+        />
       )}
+      {view === 'checklists' && (
+        <EquipmentChecklistsView assets={visible} levels={shownLevels} showIssues={showIssues} config={config} selectedId={selectedId} onSelect={pick} />
+      )}
+      {view === 'matrix' && (
+        <EquipmentMatrixView
+          assets={visible}
+          levels={shownLevels}
+          showIssues={showIssues}
+          config={config}
+          phaseRules={phaseRules}
+          maxCols={maxCols}
+          expanded={expanded}
+          onToggleExpand={(k) => setExpanded((e) => ({ ...e, [k]: !e[k] }))}
+          filterIcon={filterIcon}
+          selectedId={selectedId}
+          onSelect={pick}
+        />
+      )}
+      {view === 'calendar' && <EquipmentCalendarView events={calEvents} selectedId={selectedId} onSelect={pick} notice={calendarNotice} />}
+
+      {view === 'board' && (
+        <span className="muted">
+          One card per asset, in the phase it&apos;s in now. A phase counts as finished when its status matches a Cx Complete or Closed status in System config.
+        </span>
+      )}
+
+      {moduleSettings}
+
+      {selected && <EquipmentAssetDrawer key={selected.id} asset={selected} config={config} onClose={closeDetail} />}
 
       {filterCol !== null && filterAnchor && (
         <FilterDropdown
-          colIndex={filterCol}
+          key={filterCol}
+          label={COLUMN_LABELS[filterCol]}
           top={filterAnchor.top}
           left={filterAnchor.left}
           values={activeAvailable}
           selected={activeFilters[filterCol]}
-          onApply={(selected) => applyFilter(filterCol, selected, activeAvailable)}
+          onApply={(sel) => applyFilter(filterCol, sel, activeAvailable)}
           onClear={() => clearFilter(filterCol)}
           onClose={() => setFilterCol(null)}
         />
       )}
 
       {pdfOpen && (
-        <EquipmentTrackerPdfModal
-          rows={visibleRows.map((m) => m.row)}
-          maxCols={maxCols}
-          config={config}
-          siteLabel={CURRENT_PROJECT}
-          onClose={() => setPdfOpen(false)}
-        />
+        <EquipmentTrackerPdfModal rows={visible.map((a) => a.row)} maxCols={maxCols} config={config} siteLabel={CURRENT_PROJECT} onClose={() => setPdfOpen(false)} />
       )}
 
-      {configModalOpen && config && (
+      {configModalOpen && (
         <EquipmentTrackerSettingsModal
           config={config}
           phaseRules={phaseRules}
           scriptUrlSet={!!ctx.equipmentTrackerScriptUrl}
+          onOpenScriptSetting={() => {
+            setConfigModalOpen(false)
+            setSettingsOpen(true)
+          }}
           onClose={() => setConfigModalOpen(false)}
           onSaved={() => void fn.trigger()}
         />
       )}
-    </section>
-  )
-}
-
-function StackedCell({
-  val,
-  link,
-  type,
-  config,
-  phaseRules,
-  className,
-}: {
-  val: string | undefined
-  link: string | undefined
-  type: CellType
-  config: EquipmentTrackerConfig
-  phaseRules: EqPhaseRule[]
-  className: string
-}) {
-  const cell = parseStackedCell(val, link, type, config, phaseRules)
-  if (!cell) {
-    return (
-      <div className={`eq-stacked ${className}`}>
-        <div className="eq-stacked-id">-</div>
-        <div className="eq-stacked-status" style={{ background: '#f5f5f5', color: '#616161' }}>
-          -
-        </div>
-      </div>
-    )
-  }
-  return (
-    <div className={`eq-stacked ${className}`}>
-      <div className="eq-stacked-id">
-        {cell.link ? (
-          <a href={cell.link} target="_blank" rel="noreferrer">
-            {cell.id}
-          </a>
-        ) : (
-          cell.id
-        )}
-      </div>
-      <div className="eq-stacked-status eq-dyn-color" style={cell.style}>
-        {cell.status}
-      </div>
-    </div>
-  )
-}
-
-function OpenChips({ items }: { items: Array<{ id: string; link: string }> }) {
-  if (!items.length) return <>-</>
-  return (
-    <>
-      {items.map((it, i) => (
-        <span key={it.id + i}>
-          {i > 0 && ', '}
-          {it.link ? (
-            <a href={it.link} target="_blank" rel="noreferrer">
-              {it.id}
-            </a>
-          ) : (
-            it.id
-          )}
-        </span>
-      ))}
     </>
   )
 }
 
-function FilterIcon({ col, active, onClick }: { col: number; active: boolean; onClick: (e: React.MouseEvent, col: number) => void }) {
-  return (
-    <button
-      type="button"
-      className={active ? 'eq-filter-icon active' : 'eq-filter-icon'}
-      onClick={(e) => onClick(e, col)}
-      aria-label={`Filter ${COLUMN_LABELS[col]}`}
-      title={`Filter ${COLUMN_LABELS[col]}`}
-    >
-      ▼
-    </button>
-  )
-}
-
-function ExpandBtn({ active, onClick }: { active: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className={active ? 'eq-expand-btn active' : 'eq-expand-btn'} onClick={onClick} aria-label="Toggle detail columns">
-      {active ? '-' : '+'}
-    </button>
-  )
-}
-
+/** Column value filter popover (the design's `dd-pop` list with check boxes). */
 function FilterDropdown({
-  colIndex,
+  label,
   top,
   left,
   values,
@@ -757,7 +575,7 @@ function FilterDropdown({
   onClear,
   onClose,
 }: {
-  colIndex: number
+  label: string
   top: number
   left: number
   values: string[]
@@ -774,71 +592,70 @@ function FilterDropdown({
     function onDocClick(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose()
     }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose()
+    }
     document.addEventListener('mousedown', onDocClick)
-    return () => document.removeEventListener('mousedown', onDocClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [onClose])
 
-  const filtered = values.filter((v) => v.toLowerCase().includes(term.toLowerCase()))
-  const allChecked = filtered.length > 0 && filtered.every((v) => draft.has(v))
+  const shown = values.filter((v) => v.toLowerCase().includes(term.toLowerCase()))
+  const allChecked = shown.length > 0 && shown.every((v) => draft.has(v))
+  const flip = (v: string, on: boolean) =>
+    setDraft((d) => {
+      const n = new Set(d)
+      if (on) n.add(v)
+      else n.delete(v)
+      return n
+    })
 
-  const dropdown = (
-    <div className="eq-filter-dropdown" style={{ top, left }} ref={ref}>
-      <input autoFocus type="text" placeholder="Search values…" value={term} onChange={(e) => setTerm(e.target.value)} />
-      <label className="eq-filter-selectall">
-        <input
-          type="checkbox"
-          checked={allChecked}
-          onChange={(e) => {
-            const next = new Set(draft)
-            filtered.forEach((v) => (e.target.checked ? next.add(v) : next.delete(v)))
-            setDraft(next)
-          }}
-        />
-        (Select All)
-      </label>
-      <div className="eq-filter-values">
-        {filtered.map((v) => (
-          <label key={v} className="eq-filter-val">
-            <input
-              type="checkbox"
-              checked={draft.has(v)}
-              onChange={(e) => {
-                const next = new Set(draft)
-                if (e.target.checked) next.add(v)
-                else next.delete(v)
-                setDraft(next)
-              }}
-            />
-            <span>{v || '(Blank)'}</span>
+  const pop = (
+    <div
+      ref={ref}
+      className="dd-pop eq-filter-pop"
+      role="dialog"
+      aria-label={`Filter ${label}`}
+      style={{ position: 'fixed', top, left, zIndex: 90, width: 260, maxHeight: 380 }}
+    >
+      <input autoFocus type="search" className="dd-search" placeholder={`Search ${label.toLowerCase()}…`} value={term} onChange={(e) => setTerm(e.target.value)} />
+      <div className="dd-list">
+        <label className={'dd-opt' + (allChecked ? ' on' : '')}>
+          <input type="checkbox" className="chk" checked={allChecked} onChange={(e) => shown.forEach((v) => flip(v, e.target.checked))} />
+          (Select all)
+        </label>
+        {shown.map((v) => (
+          <label key={v} className={'dd-opt' + (draft.has(v) ? ' on' : '')}>
+            <input type="checkbox" className="chk" checked={draft.has(v)} onChange={(e) => flip(v, e.target.checked)} />
+            <span style={{ overflowWrap: 'anywhere' }}>{v || '(Blank)'}</span>
           </label>
         ))}
-        {filtered.length === 0 && <div className="wf-order-empty">No values.</div>}
+        {shown.length === 0 && <span className="muted" style={{ padding: 8 }}>No values.</span>}
       </div>
-      <div className="eq-filter-actions">
-        <button type="button" className="eq-filter-btn clear" onClick={onClear}>
+      <div className="row" style={{ padding: 8, justifyContent: 'flex-end', borderTop: '1px solid var(--neutrals-lightmode-light-mode-Subtle)' }}>
+        <button type="button" className="btn btn-outline" style={{ minHeight: 36 }} onClick={onClear}>
           Clear
         </button>
-        <button type="button" className="eq-filter-btn" onClick={() => onApply(draft)}>
-          OK
+        <button type="button" className="btn btn-primary" style={{ minHeight: 36 }} onClick={() => onApply(draft)}>
+          Apply
         </button>
       </div>
     </div>
   )
-  // Portaled to the .arcapp root for the same reason as FullscreenOverlay — this dropdown is
-  // triggered from deep inside <main>'s own stacking context and needs to escape the grid's
-  // overflow:auto clipping, not just the sidebar's z-index.
-  return createPortal(dropdown, document.querySelector('.arcapp') ?? document.body)
+  // Portaled to the themed root so it escapes the table's scroll box and still gets the theme.
+  return createPortal(pop, document.querySelector('.as-root') ?? document.body)
 }
 
 function timeAgo(iso: string): string {
   const then = new Date(iso).getTime()
   if (Number.isNaN(then)) return ''
-  const diffMs = Date.now() - then
-  const mins = Math.round(diffMs / 60000)
+  const mins = Math.round((Date.now() - then) / 60000)
   if (mins < 1) return 'just now'
   if (mins < 60) return `${mins}m ago`
   const hours = Math.round(mins / 60)
   if (hours < 24) return `${hours}h ago`
-  const days = Math.round(hours / 24)
-  return `${days}d ago`
+  return `${Math.round(hours / 24)}d ago`
 }

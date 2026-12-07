@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Save } from 'lucide-react'
+import { Switch } from '../../../arclab/ui'
 
 /**
  * Shared editable-text and toggle controls for admin-only settings — originally local to
@@ -49,23 +49,16 @@ export function Field({
   }
 
   return (
-    <div style={{ marginBottom: 22, maxWidth: 560 }}>
-      <div className="form-field" style={{ marginBottom: 6 }}>
-        <label>{label}</label>
-        <input type="text" value={value} disabled={disabled} onChange={(e) => setValue(e.target.value)} />
+    <div className="field" style={{ maxWidth: 560 }}>
+      <label>{label}</label>
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <input type="text" className="input" value={value} disabled={disabled} onChange={(e) => setValue(e.target.value)} aria-label={label} />
+        <button className="btn btn-primary" type="button" disabled={disabled || !dirty} onClick={save}>
+          Save
+        </button>
       </div>
-      <div className="q-hint">{hint}</div>
-      <button
-        className="seal-submit-btn"
-        type="button"
-        style={{ maxWidth: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8 }}
-        disabled={disabled || !dirty}
-        onClick={save}
-      >
-        <Save style={{ width: 15, height: 15 }} />
-        Save
-      </button>
-      <div className={msg.cls}>{msg.text || (!canEdit ? 'Only admins can change settings.' : '')}</div>
+      <span className="muted">{hint}</span>
+      {(msg.text || !canEdit) && <div className={msg.cls}>{msg.text || 'Only admins can change settings.'}</div>}
     </div>
   )
 }
@@ -113,13 +106,13 @@ export function ToggleField({
   }
 
   return (
-    <div style={{ marginBottom: 14 }}>
-      <label className="wf-check-row" style={{ cursor: disabled ? 'default' : 'pointer' }}>
-        <input type="checkbox" checked={value} disabled={disabled} onChange={toggle} />
-        {label}
-      </label>
-      <div className="q-hint">{hint}</div>
-      {msg.text && <div className={msg.cls}>{msg.text}</div>}
+    <div className="set-row" style={{ alignItems: 'flex-start' }}>
+      <div className="stack-s" style={{ flex: 1, gap: 2 }}>
+        <b style={{ fontSize: 14, fontWeight: 600 }}>{label}</b>
+        <span className="muted">{hint}</span>
+        {msg.text && <div className={msg.cls}>{msg.text}</div>}
+      </div>
+      <Switch on={value} onChange={() => void toggle()} label={label} disabled={disabled} />
     </div>
   )
 }

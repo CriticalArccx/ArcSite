@@ -1,30 +1,38 @@
-import { useState } from 'react'
-import { useNavigate, useOutletContext } from 'react-router-dom'
-import { Plus } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import type { ShellContext } from '../ShellContext'
 import type { TaskInput } from '../../../lib/api'
-import type { Todo, TaskTag } from '../types'
-import { isTodoMine } from '../utils'
-import { TodoList } from '../components/TodoPanel'
-import TodoBoard from '../components/TodoBoard'
+import { isPreArcSetupMissing, loadMyPreArcTodos, setPreArcTaskStatus, subscribePreArc } from '../../../lib/prearcApi'
+import type { PreArcTodo } from '../../../lib/prearcApi'
+import type { Todo, TaskStatus, TaskTag } from '../types'
+import { isTodoMine, todoAssignmentLabel, todoDueDisplay, todoTagLabel } from '../utils'
+import TodoBoard, { BOARD_COLUMNS } from '../components/TodoBoard'
+import type { BoardTask } from '../components/TodoBoard'
 import TeamsManager from '../components/TeamsManager'
 import GoogleTasksConnect from '../components/GoogleTasksConnect'
 import { MyItemRow, MySummaryCard, todoSummaryRoute } from '../components/OpenItemsTodoPanel'
-import PersonSelect, { useAuthorizedUsersOptions } from '../components/PersonSelect'
+import { useAuthorizedUsersOptions } from '../components/PersonSelect'
+import { GCard, ViewSeg, useStoredView } from '../components/WorkViews'
+import ModuleBand from '../../../arclab/ModuleBand'
+import { Card, EmptyState, Icon, Notice, Seg } from '../../../arclab/ui'
+import type { Status } from '../../../arclab/ui'
 
-type AssignMode = 'none' | 'team' | 'person'
+/* ---------------------------------------------------------------------------------------------
+ * Form
+ * ------------------------------------------------------------------------------------------- */
+
+/** One "Assign to" select covering teams and people: '', 'team:<id>' or 'person:<email>'. */
 type FormState = {
   text: string
   tag: TaskTag
   sys: string
   dueDate: string
-  assignMode: AssignMode
-  teamId: string
-  personName: string
-  personEmail: string
+  assign: string
+  /** Saved name of a person no longer in the directory, so a stale assignment stays visible. */
+  staleName: string
 }
 function emptyForm(): FormState {
-  return { text: '', tag: 'norm', sys: '', dueDate: '', assignMode: 'none', teamId: '', personName: '', personEmail: '' }
+  return { text: '', tag: 'norm', sys: '', dueDate: '', assign: '', staleName: '' }
 }
 function formFromTodo(t: Todo): FormState {
   return {
@@ -32,48 +40,159 @@ function formFromTodo(t: Todo): FormState {
     tag: t.tag,
     sys: t.sys,
     dueDate: t.dueDate ?? '',
-    assignMode: t.assignedTeamId ? 'team' : t.assignedEmail || t.assignedName ? 'person' : 'none',
-    teamId: t.assignedTeamId ?? '',
-    personName: t.assignedName ?? '',
-    personEmail: t.assignedEmail ?? '',
+    assign: t.assignedTeamId ? `team:${t.assignedTeamId}` : t.assignedEmail ? `person:${t.assignedEmail}` : '',
+    staleName: t.assignedName ?? '',
   }
 }
 
-type Tab = 'mine' | 'all'
-type ViewMode = 'list' | 'board'
+/* ---------------------------------------------------------------------------------------------
+ * Pre-Arc tasks for the signed-in person (the design's Pre-Arc "inbox" on the board)
+ * ------------------------------------------------------------------------------------------- */
+
+const PRE_COL: Partial<Record<PreArcTodo['status'], TaskStatus>> = { ready: 'todo', doing: 'in_progress', done: 'done' }
+
+function usePreArcTodos(email: string | null, name: string) {
+  const [items, setItems] = useState<PreArcTodo[]>([])
+  const [error, setError] = useState('')
+  const seq = useRef(0)
+
+  const reload = useCallback(async () => {
+    if (!email) {
+      setItems([])
+      return
+    }
+    const n = ++seq.current
+    try {
+      const list = await loadMyPreArcTodos({ email, name })
+      if (n === seq.current) {
+        setItems(list)
+        setError('')
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      // Pre-Arc not set up on this database yet: just show no Pre-Arc tasks.
+      if (n === seq.current) setError(isPreArcSetupMissing(msg) ? '' : msg)
+    }
+  }, [email, name])
+
+  useEffect(() => {
+    void reload()
+    if (!email) return
+    let unsub: (() => void) | null = null
+    try {
+      unsub = subscribePreArc(() => void reload())
+    } catch {
+      /* realtime unavailable: the list still loads on visit */
+    }
+    return () => unsub?.()
+  }, [email, reload])
+
+  return { items, error, reload }
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Page
+ * ------------------------------------------------------------------------------------------- */
+
+type Scope = 'mine' | 'all'
+const COL_STATUS: Record<TaskStatus, Status> = { todo: 'notStarted', in_progress: 'inProgress', done: 'success' }
+const COL_LABEL: Record<TaskStatus, string> = { todo: 'To Do', in_progress: 'In Progress', done: 'Done' }
 
 export default function TodoPage() {
   const ctx = useOutletContext<ShellContext>()
   const { todos, teams, currentUserEmail, openItems } = ctx
   const navigate = useNavigate()
+  const location = useLocation()
 
-  const [tab, setTab] = useState<Tab>(currentUserEmail ? 'mine' : 'all')
-  const [viewMode, setViewMode] = useState<ViewMode>('board')
+  const [scope, setScope] = useState<Scope>(currentUserEmail ? 'mine' : 'all')
+  const [view, setView] = useStoredView('todo', 'board')
+  const [showTeams, setShowTeams] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(emptyForm())
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [actionMsg, setActionMsg] = useState('')
+  const formRef = useRef<HTMLDivElement>(null)
   const { users, loading: loadingUsers } = useAuthorizedUsersOptions()
 
-  const mineTodos = todos.filter((t) => isTodoMine(t, currentUserEmail, teams))
-  const mineCount = mineTodos.length + openItems.myItems.length + openItems.mySummaries.length
-  const visible = tab === 'mine' ? mineTodos : todos
-  const shownMyItems = tab === 'mine' ? openItems.myItems : []
-  const shownMySummaries = tab === 'mine' ? openItems.mySummaries : []
-  const open = (tab === 'mine' ? openItems.myItems.length + openItems.mySummaries.length : 0) + visible.filter((t) => !t.done).length
+  const me = currentUserEmail ? users.find((u) => u.email.toLowerCase() === currentUserEmail.toLowerCase()) : undefined
+  const myName = me?.name || ''
+  const preArc = usePreArcTodos(currentUserEmail, myName)
+
+  // Dashboard's "Add to-do" links to /todo?new=1: open the Add task form straight away.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    if (params.get('new') !== '1') return
+    openNew()
+    params.delete('new')
+    navigate({ pathname: location.pathname, search: params.toString() }, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search])
+
+  /* ----- data ----- */
+
+  const boardTasks = useMemo<BoardTask[]>(() => {
+    const own: BoardTask[] = todos.map((t) => {
+      const due = todoDueDisplay(t)
+      return {
+        key: t.id,
+        text: t.text,
+        tag: t.tag,
+        sysTag: t.sys,
+        dueText: due.text,
+        late: due.today,
+        who: todoAssignmentLabel(t, teams).replace(/^Team: /, ''),
+        status: t.status,
+        canFinish: true,
+        pre: false,
+        todo: t,
+      }
+    })
+    const meLabel = myName || currentUserEmail || 'You'
+    const pre: BoardTask[] = preArc.items.flatMap((p) => {
+      const status = PRE_COL[p.status]
+      if (!status) return []
+      const needProof = p.needProof && !p.proofed
+      return [
+        {
+          key: `pa:${p.id}`,
+          text: p.id,
+          tag: p.crit ? 'high' : 'norm',
+          sysTag: needProof ? 'Pre-Arc · log proof to finish' : 'Pre-Arc',
+          dueText: p.due ? `Due ${p.due}` : 'No due date',
+          late: p.overdue,
+          who: p.personal ? meLabel : `${meLabel} · ${p.groups}`,
+          status,
+          canFinish: !needProof,
+          pre: true,
+        },
+      ]
+    })
+    return [...own, ...pre]
+  }, [todos, teams, preArc.items, myName, currentUserEmail])
+
+  const isMineTask = (t: BoardTask) => t.pre || (!!t.todo && isTodoMine(t.todo, currentUserEmail, teams))
+  const visible = scope === 'mine' ? boardTasks.filter(isMineTask) : boardTasks
+  const mineCount = boardTasks.filter(isMineTask).filter((t) => t.status !== 'done').length
+  const allCount = boardTasks.filter((t) => t.status !== 'done').length
+
+  /* ----- form ----- */
 
   function openNew() {
     setEditingId(null)
     setForm(emptyForm())
     setFormError('')
     setFormOpen(true)
+    setShowTeams(false)
+    window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 0)
   }
   function openEdit(t: Todo) {
     setEditingId(t.id)
     setForm(formFromTodo(t))
     setFormError('')
     setFormOpen(true)
+    window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 0)
   }
   function closeForm() {
     setFormOpen(false)
@@ -81,33 +200,26 @@ export default function TodoPage() {
     setFormError('')
   }
 
-  async function save() {
+  async function save(e?: React.FormEvent) {
+    e?.preventDefault()
     const text = form.text.trim()
     if (!text) {
-      setFormError('Task text is required.')
+      setFormError('Say what needs doing.')
       return
     }
-    if (form.assignMode === 'team' && !form.teamId) {
-      setFormError('Pick a team, or switch assignment to Unassigned/Person.')
-      return
-    }
-    if (form.assignMode === 'person' && !form.personEmail) {
-      setFormError('Pick a person, or switch assignment to Unassigned/Team.')
-      return
-    }
-    const person = users.find((u) => u.email.toLowerCase() === form.personEmail.toLowerCase())
-
+    const teamId = form.assign.startsWith('team:') ? form.assign.slice(5) : null
+    const email = form.assign.startsWith('person:') ? form.assign.slice(7) : null
+    const person = email ? users.find((u) => u.email.toLowerCase() === email.toLowerCase()) : undefined
     const input: TaskInput = {
       id: editingId ?? undefined,
       text,
       tag: form.tag,
-      sys: form.sys,
+      sys: form.sys.trim(),
       dueDate: form.dueDate || null,
-      assignedTeamId: form.assignMode === 'team' ? form.teamId : null,
-      assignedName: form.assignMode === 'person' ? person?.name || form.personName.trim() || null : null,
-      assignedEmail: form.assignMode === 'person' ? form.personEmail : null,
+      assignedTeamId: teamId,
+      assignedName: email ? person?.name || form.staleName || null : null,
+      assignedEmail: email,
     }
-
     setSaving(true)
     setFormError('')
     try {
@@ -124,179 +236,308 @@ export default function TodoPage() {
     if (!window.confirm('Delete this task?')) return
     try {
       await ctx.onDeleteTask(id)
+      if (editingId === id) closeForm()
     } catch (err) {
       window.alert('Failed to delete: ' + (err instanceof Error ? err.message : String(err)))
     }
   }
 
+  /* ----- moving ----- */
+
+  async function move(t: BoardTask, status: TaskStatus) {
+    setActionMsg('')
+    if (t.pre) {
+      const id = t.key.slice(3)
+      try {
+        const res = await setPreArcTaskStatus(id, status === 'todo' ? null : status === 'in_progress' ? 'doing' : 'done')
+        if (!res.ok) setActionMsg(res.message)
+      } catch (err) {
+        setActionMsg('Could not move the Pre-Arc task: ' + (err instanceof Error ? err.message : String(err)))
+      }
+      void preArc.reload()
+      return
+    }
+    try {
+      await ctx.onMoveTaskStatus(t.key, status)
+    } catch (err) {
+      setActionMsg('Could not move the task: ' + (err instanceof Error ? err.message : String(err)))
+    }
+  }
+  function toggleDone(t: BoardTask) {
+    if (t.pre) return void move(t, t.status === 'done' ? 'todo' : 'done')
+    ctx.onToggleTodo(t.key)
+  }
+  function openTask(t: BoardTask) {
+    if (t.pre) navigate('/prearc')
+    else if (t.todo) openEdit(t.todo)
+  }
+
+  /* ----- render ----- */
+
+  const staleEmail = form.assign.startsWith('person:') ? form.assign.slice(7) : ''
+  const staleTeam = form.assign.startsWith('team:') && !teams.some((t) => `team:${t.id}` === form.assign)
+  const isStalePerson = !!staleEmail && !users.some((u) => u.email.toLowerCase() === staleEmail.toLowerCase())
+
+  const prompts = scope === 'mine' ? openItems.mySummaries : []
+  const myItems = scope === 'mine' ? openItems.myItems : []
+  const loading = ctx.tasksLoading && !todos.length
+
   return (
     <>
-      <TeamsManager teams={teams} tasks={todos} onSave={ctx.onSaveTeam} onDelete={ctx.onDeleteTeam} />
+      <ModuleBand
+        id="todo"
+        actions={
+          <>
+            <button type="button" className="btn btn-outline" aria-expanded={showTeams} onClick={() => setShowTeams((v) => !v)}>
+              <Icon name="users" size={16} />
+              Manage teams
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => (formOpen && !editingId ? closeForm() : openNew())}>
+              <Icon name="plus" size={16} />
+              Add task
+            </button>
+          </>
+        }
+      />
 
-      <section className="panel" id="todo">
-        <div className="panel-header">
-          <div className="panel-header-left">
-            <h2 className="panel-title">Your To-Dos</h2>
-            <span className="panel-count">{open} open</span>
-          </div>
-          <div className="panel-header-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            <GoogleTasksConnect signedIn={Boolean(currentUserEmail)} onPulled={ctx.onReloadTasks} />
-            {!formOpen && (
-              <button className="seal-add-btn" style={{ width: 'auto', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }} onClick={openNew}>
-                <Plus style={{ width: 14, height: 14 }} /> New Task
-              </button>
-            )}
-          </div>
+      <div className="between" style={{ alignItems: 'flex-start' }}>
+        <div className="row">
+          <Seg<Scope>
+            label="Whose tasks"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: 'mine', label: 'My Tasks', count: currentUserEmail ? mineCount + openItems.myItems.length : undefined },
+              { value: 'all', label: 'All Tasks', count: allCount },
+            ]}
+          />
+          <ViewSeg value={view} onChange={setView} />
         </div>
+        <GoogleTasksConnect signedIn={Boolean(currentUserEmail)} onPulled={ctx.onReloadTasks} />
+      </div>
 
-        <div style={{ display: 'flex', gap: 8, padding: '0 20px 12px', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className={tab === 'mine' ? 'wf-btn' : 'wf-btn'} style={tab === 'mine' ? { borderColor: 'var(--green)', color: 'var(--green)' } : undefined} onClick={() => setTab('mine')}>
-              My Tasks {currentUserEmail ? `(${mineCount})` : ''}
-            </button>
-            <button className="wf-btn" style={tab === 'all' ? { borderColor: 'var(--green)', color: 'var(--green)' } : undefined} onClick={() => setTab('all')}>
-              All Tasks ({todos.length})
-            </button>
-          </div>
-          <div className="ts-filter-group">
-            <span className="ts-filter-label">View:</span>
-            <button type="button" className={`ts-filter-btn${viewMode === 'board' ? ' active' : ''}`} onClick={() => setViewMode('board')}>
-              Board
-            </button>
-            <button type="button" className={`ts-filter-btn${viewMode === 'list' ? ' active' : ''}`} onClick={() => setViewMode('list')}>
-              List
-            </button>
-          </div>
+      {scope === 'mine' && !currentUserEmail && <Notice>Sign in to see the tasks assigned to you or a team you’re on.</Notice>}
+      {actionMsg && <Notice warn>{actionMsg}</Notice>}
+      {preArc.error && <Notice warn>Couldn’t load your Pre-Arc tasks ({preArc.error}).</Notice>}
+
+      {formOpen && (
+        <div ref={formRef}>
+          <Card>
+            <form className="stack" style={{ padding: 4 }} onSubmit={save}>
+              <div className="between">
+                <h2 className="h2">{editingId ? 'Edit task' : 'New task'}</h2>
+                {editingId && (
+                  <button type="button" className="btn btn-outline" onClick={() => void handleDelete(editingId)}>
+                    <Icon name="trash" size={16} />
+                    Delete
+                  </button>
+                )}
+              </div>
+              <div className="field">
+                <label htmlFor="t-text">Task</label>
+                <input id="t-text" className="input" autoFocus placeholder="What needs doing?" value={form.text} onChange={(e) => setForm((f) => ({ ...f, text: e.target.value }))} />
+              </div>
+              <div className="as-grid4">
+                <div className="field">
+                  <label htmlFor="t-prio">Priority</label>
+                  <select id="t-prio" className="input" value={form.tag} onChange={(e) => setForm((f) => ({ ...f, tag: e.target.value as TaskTag }))}>
+                    <option value="norm">Normal</option>
+                    <option value="high">High</option>
+                    <option value="crit">Critical</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="t-tag">System tag</label>
+                  <input id="t-tag" className="input" placeholder="e.g. CHW-01" value={form.sys} onChange={(e) => setForm((f) => ({ ...f, sys: e.target.value }))} />
+                </div>
+                <div className="field">
+                  <label htmlFor="t-due">Due date</label>
+                  <input id="t-due" className="input" type="date" value={form.dueDate} onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))} />
+                </div>
+                <div className="field">
+                  <label htmlFor="t-who">Assign to</label>
+                  <select
+                    id="t-who"
+                    className="input"
+                    value={form.assign}
+                    disabled={loadingUsers && !teams.length}
+                    onChange={(e) => setForm((f) => ({ ...f, assign: e.target.value }))}
+                  >
+                    <option value="">Unassigned</option>
+                    {teams.length > 0 && (
+                      <optgroup label="Teams">
+                        {teams.map((t) => (
+                          <option key={t.id} value={`team:${t.id}`}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label={loadingUsers ? 'People (loading…)' : 'People'}>
+                      {users.map((u) => (
+                        <option key={u.id} value={`person:${u.email}`}>
+                          {u.name || u.email}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {staleTeam && <option value={form.assign}>Team (removed)</option>}
+                    {isStalePerson && <option value={form.assign}>{(form.staleName || staleEmail) + ' — not in Authorized Users'}</option>}
+                  </select>
+                </div>
+              </div>
+              {form.tag === 'crit' && ctx.googleChatWebhookUrl && !editingId && (
+                <div className="notice warn">
+                  <Icon name="mail" size={18} />
+                  <span>Critical tasks post an alert to the project’s Google Chat space.</span>
+                </div>
+              )}
+              {formError && <span className="ws-err">{formError}</span>}
+              <div className="row">
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving ? 'Saving…' : editingId ? 'Save changes' : 'Add task'}
+                </button>
+                <button type="button" className="btn btn-outline" disabled={saving} onClick={closeForm}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </Card>
         </div>
-        {tab === 'mine' && !currentUserEmail && (
-          <div className="q-hint" style={{ padding: '0 20px 12px' }}>
-            Sign in to see tasks assigned to you or a team you&apos;re on — showing nothing until then.
-          </div>
-        )}
+      )}
 
-        {formOpen && (
-          <div className="wf-form" style={{ margin: '0 20px 16px' }}>
-            <div className="form-field">
-              <label>Task</label>
-              <textarea
-                value={form.text}
-                placeholder="e.g. Approve turnover package — Chiller Plant Room 1"
-                onChange={(e) => setForm((f) => ({ ...f, text: e.target.value }))}
-              />
-            </div>
-            <div className="seal-row3">
-              <div className="form-field">
-                <label>Priority</label>
-                <select value={form.tag} onChange={(e) => setForm((f) => ({ ...f, tag: e.target.value as TaskTag }))}>
-                  <option value="crit">Critical</option>
-                  <option value="high">High</option>
-                  <option value="norm">Normal</option>
-                </select>
-              </div>
-              <div className="form-field">
-                <label>System / asset (optional)</label>
-                <input type="text" value={form.sys} placeholder="e.g. CHW-01" onChange={(e) => setForm((f) => ({ ...f, sys: e.target.value }))} />
-              </div>
-              <div className="form-field">
-                <label>Due date (optional)</label>
-                <input type="date" value={form.dueDate} onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))} />
-              </div>
-            </div>
+      {showTeams && <TeamsManager teams={teams} tasks={todos} onSave={ctx.onSaveTeam} onDelete={ctx.onDeleteTeam} onClose={() => setShowTeams(false)} />}
 
-            <div className="form-field">
-              <label>Assign to</label>
-              <div className="wf-check-grid" style={{ marginBottom: 8 }}>
-                <label className="wf-check-row">
-                  <input type="radio" name="assignMode" checked={form.assignMode === 'none'} onChange={() => setForm((f) => ({ ...f, assignMode: 'none' }))} />
-                  Unassigned
-                </label>
-                <label className="wf-check-row">
-                  <input type="radio" name="assignMode" checked={form.assignMode === 'team'} onChange={() => setForm((f) => ({ ...f, assignMode: 'team' }))} />
-                  A team
-                </label>
-                <label className="wf-check-row">
-                  <input type="radio" name="assignMode" checked={form.assignMode === 'person'} onChange={() => setForm((f) => ({ ...f, assignMode: 'person' }))} />
-                  A specific person
-                </label>
-              </div>
+      {prompts.length > 0 && (
+        <div className="as-grid4">
+          {prompts.map((entry) => (
+            <MySummaryCard key={entry.itemType} entry={entry} onView={(itemType) => navigate(todoSummaryRoute(itemType))} />
+          ))}
+        </div>
+      )}
 
-              {form.assignMode === 'team' && (
-                <select value={form.teamId} onChange={(e) => setForm((f) => ({ ...f, teamId: e.target.value }))}>
-                  <option value="">— Select a team —</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {form.assignMode === 'person' && (
-                <PersonSelect
-                  users={users}
-                  loadingUsers={loadingUsers}
-                  value={form.personEmail}
-                  onChange={(email) => setForm((f) => ({ ...f, personEmail: email }))}
-                  staleName={form.personName}
-                />
-              )}
+      {myItems.length > 0 && (
+        <Card>
+          <div className="stack-s" style={{ padding: 4 }}>
+            <div className="row">
+              <h2 className="h3">Assigned to you</h2>
+              <span className="cnt-chip">{myItems.length}</span>
+              <span className="muted">Checklists, issues and NETA documents assigned to you or your team.</span>
             </div>
-
-            {formError && <div className="q-hint err">{formError}</div>}
-
-            <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-              <button className="seal-submit-btn" style={{ maxWidth: 160 }} disabled={saving} onClick={save}>
-                {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Add Task'}
-              </button>
-              <button className="wf-btn" style={{ padding: '0 16px' }} disabled={saving} onClick={closeForm}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="panel-body">
-          {ctx.tasksLoading && <div className="q-hint">Loading tasks…</div>}
-          {ctx.tasksError && (
-            <div className="table-error">
-              Couldn&apos;t load tasks ({ctx.tasksError}).
-            </div>
-          )}
-          {/* Category-level roll-up cards from Settings' per-category default assignee (e.g.
-              "Issues need to be reviewed · 12") — counts ready-for-review Checklists/Issues and
-              still-open NETA docs; clicking one navigates to that category's own page (Checklists/
-              Issues/NETA Tracker), which already lists the real items. Only ever shown on the "My
-              Tasks" tab, same as the individual rows below. */}
-          {!ctx.tasksLoading && !ctx.tasksError && shownMySummaries.length > 0 && (
-            <div className="oi-rows" style={{ marginBottom: 14 }}>
-              {shownMySummaries.map((entry) => (
-                <MySummaryCard key={entry.itemType} entry={entry} onView={(itemType) => navigate(todoSummaryRoute(itemType))} />
-              ))}
-            </div>
-          )}
-          {/* Checklist/Issue/NETA items individually assigned to you or a team you're on, from
-              before the browsable "Open ..." list sections were removed — folded directly into
-              "My Tasks" rather than a separate section. Reassigning here doesn't touch this list's
-              manual tasks below. */}
-          {!ctx.tasksLoading && !ctx.tasksError && shownMyItems.length > 0 && (
-            <div className="oi-rows" style={{ marginBottom: visible.length > 0 ? 14 : 0 }}>
-              {shownMyItems.map((entry) => (
+            <div>
+              {myItems.map((entry) => (
                 <MyItemRow key={`${entry.itemType}:${entry.item.id}`} entry={entry} teams={teams} onAssign={openItems.onAssign} />
               ))}
             </div>
-          )}
-          {!ctx.tasksLoading && !ctx.tasksError && visible.length === 0 && shownMyItems.length === 0 && shownMySummaries.length === 0 && (
-            <div className="q-hint">{tab === 'mine' ? 'Nothing assigned to you right now.' : 'No tasks yet.'}</div>
-          )}
-          {!ctx.tasksLoading &&
-            !ctx.tasksError &&
-            visible.length > 0 &&
-            (viewMode === 'board' ? (
-              <TodoBoard todos={visible} teams={teams} onMoveStatus={(id, status) => void ctx.onMoveTaskStatus(id, status)} onEdit={openEdit} onDelete={handleDelete} />
-            ) : (
-              <TodoList todos={visible} teams={teams} onToggle={ctx.onToggleTodo} onEdit={openEdit} onDelete={handleDelete} />
-            ))}
+          </div>
+        </Card>
+      )}
+
+      {ctx.tasksError && (
+        <Notice warn>
+          Couldn’t load tasks ({ctx.tasksError}).{' '}
+          <button type="button" className="rowbtn" onClick={ctx.onReloadTasks}>
+            Retry
+          </button>
+        </Notice>
+      )}
+
+      {loading ? (
+        <div className="surface">
+          <EmptyState>Loading tasks…</EmptyState>
         </div>
-      </section>
+      ) : !ctx.tasksError && visible.length === 0 ? (
+        <div className="surface">
+          <EmptyState>{scope === 'mine' ? 'Nothing assigned to you right now.' : 'No tasks yet. Use “Add task” to create the first one.'}</EmptyState>
+        </div>
+      ) : view === 'board' ? (
+        <TodoBoard tasks={visible} onMove={(t, s) => void move(t, s)} onOpen={openTask} onDelete={(t) => void handleDelete(t.key)} />
+      ) : view === 'cards' ? (
+        <div className="as-grid3">
+          {visible.map((t) => (
+            <GCard
+              key={t.key}
+              it={{
+                id: t.key,
+                g: t.status,
+                ref: t.sysTag,
+                s: COL_STATUS[t.status],
+                l: COL_LABEL[t.status],
+                title: t.text,
+                sub: t.who || 'Unassigned',
+                meta: `${todoTagLabel(t.tag)} priority · ${t.dueText}`,
+                selected: !!t.todo && editingId === t.todo.id,
+                onPick: () => openTask(t),
+              }}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <caption className="dd-sr">Tasks</caption>
+            <thead>
+              <tr>
+                <th style={{ width: 48 }}>
+                  <span className="dd-sr">Done</span>
+                </th>
+                <th>Task</th>
+                <th>Priority</th>
+                <th>Tag</th>
+                <th>Assignee</th>
+                <th>Due</th>
+                <th style={{ width: 96 }}>
+                  <span className="dd-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {BOARD_COLUMNS.flatMap((c) => visible.filter((t) => t.status === c.status)).map((t) => (
+                <tr key={t.key} className={t.status === 'done' ? 'ws-done' : undefined}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      className="chk"
+                      aria-label={t.status === 'done' ? 'Mark not done' : 'Mark done'}
+                      checked={t.status === 'done'}
+                      disabled={t.status !== 'done' && !t.canFinish}
+                      title={!t.canFinish ? 'Log proof on the Pre-Arc screen first' : undefined}
+                      onChange={() => toggleDone(t)}
+                    />
+                  </td>
+                  <td className="ws-text">
+                    <button type="button" className="ws-tbtn" onClick={() => openTask(t)}>
+                      {t.text}
+                    </button>
+                    {t.status === 'in_progress' && (
+                      <span className="muted" style={{ marginLeft: 8 }}>
+                        In progress
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <span className={`prio ${t.tag}`}>{todoTagLabel(t.tag)}</span>
+                  </td>
+                  <td>{t.sysTag && <span className="tag">{t.sysTag}</span>}</td>
+                  <td>{t.who || <span className="muted">Unassigned</span>}</td>
+                  <td className={t.late && t.status !== 'done' ? 'ws-due-late' : undefined}>{t.dueText}</td>
+                  <td>
+                    {!t.pre && t.todo && (
+                      <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
+                        <button type="button" className="icon-btn" aria-label="Edit task" title="Edit" onClick={() => openEdit(t.todo!)}>
+                          <Icon name="edit" size={16} />
+                        </button>
+                        <button type="button" className="icon-btn" aria-label="Delete task" title="Delete" onClick={() => void handleDelete(t.key)}>
+                          <Icon name="trash" size={16} />
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   )
 }

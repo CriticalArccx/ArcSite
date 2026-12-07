@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { EquipmentTrackerConfig, EquipmentTrackerRow } from '../../../lib/api'
+import { Icon, Modal } from '../../../arclab/ui'
 import { PDF_OPTIONS, gateCellsForPdf, groupedIssuesForPdf, groupedSupportForPdf, type MaxCols, type PdfOption } from '../lib/equipmentTracker'
 
 type Props = {
@@ -141,45 +142,43 @@ export default function EquipmentTrackerPdfModal({ rows, maxCols, config, siteLa
   }
 
   const modal = (
-    <div className="fs-overlay open" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="fs-panel eq-pdf-panel">
-        <div className="fs-header">
-          <h2>Export to PDF</h2>
-          <button className="fs-close" onClick={onClose} aria-label="Close">
-            &times;
-          </button>
-        </div>
-        <div className="fs-body">
-          <div className="sync-note" style={{ padding: 0, marginTop: 0, marginBottom: 14 }}>
-            Exports the {rows.length} asset{rows.length === 1 ? '' : 's'} currently visible under the active filters/search.
-          </div>
-          <label className="eq-pdf-col-row eq-pdf-select-all">
-            <input
-              type="checkbox"
-              checked={selected.size === availableOptions.length}
-              onChange={(e) => setSelected(e.target.checked ? new Set(availableOptions.map((o) => o.id)) : new Set())}
-            />
-            Select All
-          </label>
-          <div className="eq-pdf-col-list">
-            {availableOptions.map((opt) => (
-              <label key={opt.id} className="eq-pdf-col-row">
-                <input type="checkbox" checked={selected.has(opt.id)} onChange={() => toggle(opt.id)} />
-                {labelFor(opt, config)}
-              </label>
-            ))}
-          </div>
-        </div>
-        <div className="eq-pdf-footer">
-          <button type="button" className="retry-btn" onClick={onClose}>
+    <Modal
+      title="Export to PDF"
+      step={`${rows.length} asset${rows.length === 1 ? '' : 's'}`}
+      onClose={onClose}
+      width={640}
+      hint={`Exports the ${rows.length} asset${rows.length === 1 ? '' : 's'} currently shown under the active view filters and search.`}
+      footer={
+        <>
+          <button type="button" className="btn btn-outline" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="seal-submit-btn" style={{ maxWidth: 220 }} onClick={generate}>
-            Generate &amp; Print PDF
+          <button type="button" className="btn btn-primary" onClick={generate} disabled={selected.size === 0}>
+            <Icon name="download" size={16} />
+            Generate &amp; print PDF
           </button>
-        </div>
+        </>
+      }
+    >
+      <label className="ba-opt" style={{ border: '1px solid var(--neutrals-lightmode-light-mode-Border)', borderRadius: 8, fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          className="chk"
+          checked={selected.size === availableOptions.length}
+          onChange={(e) => setSelected(e.target.checked ? new Set(availableOptions.map((o) => o.id)) : new Set())}
+        />
+        Select all columns
+      </label>
+      <div className="as-grid2" style={{ gap: 4 }}>
+        {availableOptions.map((opt) => (
+          <label key={opt.id} className="ba-opt" style={{ borderBottom: 0, borderRadius: 6, minHeight: 44 }}>
+            <input type="checkbox" className="chk" checked={selected.has(opt.id)} onChange={() => toggle(opt.id)} />
+            {labelFor(opt, config)}
+          </label>
+        ))}
       </div>
-    </div>
+    </Modal>
   )
-  return createPortal(modal, document.querySelector('.arcapp') ?? document.body)
+  // Portaled to the themed root so it sits above the header and nav rail and gets the theme.
+  return createPortal(modal, document.querySelector('.as-root') ?? document.body)
 }

@@ -1,93 +1,107 @@
-import { ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-react'
-import type { Team, TaskStatus, Todo } from '../types'
-import { todoTagLabel, todoDueDisplay, todoAssignmentLabel } from '../utils'
+import type { TaskStatus, TaskTag, Todo } from '../types'
+import { todoTagLabel } from '../utils'
+import { Icon } from '../../../arclab/ui'
+import './workViews.css'
 
-const COLUMNS: { status: TaskStatus; label: string }[] = [
+/**
+ * One card on the To-Do board / row in its list — either a real ArcSite task (`todo`) or one of
+ * the signed-in person's Pre-Arc tasks (`pre`), which move through the same three columns.
+ */
+export type BoardTask = {
+  key: string
+  text: string
+  tag: TaskTag
+  /** System / asset tag, or "Pre-Arc". */
+  sysTag: string
+  dueText: string
+  late: boolean
+  who: string
+  status: TaskStatus
+  /** False when the task can't be finished from here yet (Pre-Arc proof still needed). */
+  canFinish: boolean
+  pre: boolean
+  todo?: Todo
+}
+
+export const BOARD_COLUMNS: { status: TaskStatus; label: string }[] = [
   { status: 'todo', label: 'To Do' },
   { status: 'in_progress', label: 'In Progress' },
   { status: 'done', label: 'Done' },
 ]
 
 type Props = {
-  todos: Todo[]
-  teams: Team[]
-  onMoveStatus: (id: string, status: TaskStatus) => void
-  onEdit: (todo: Todo) => void
-  onDelete: (id: string) => void
+  tasks: BoardTask[]
+  onMove: (task: BoardTask, status: TaskStatus) => void
+  onOpen: (task: BoardTask) => void
+  onDelete?: (task: BoardTask) => void
 }
 
 /**
- * The To-Do list's alternate view — a fixed To Do / In Progress / Done board, added alongside the
- * original flat list (TodoPanel's TodoList) rather than replacing it, same List/Board toggle
- * pattern as Joint Pack Photos' Asset List/Photo Gallery. Cards move between columns via the
- * ‹/› buttons rather than drag-and-drop — this app runs on iPad, where native HTML5 drag-and-drop
- * doesn't work reliably from touch, so a button that always works everywhere beat a drag
- * interaction that wouldn't.
+ * The To-Do board: To Do / In Progress / Done columns (`.kanban` / `.kcol` / `.tcard`). Cards move
+ * with the back / Start / Done buttons rather than drag-and-drop, which is unreliable from touch
+ * on the iPads this runs on.
  */
-export default function TodoBoard({ todos, teams, onMoveStatus, onEdit, onDelete }: Props) {
+export default function TodoBoard({ tasks, onMove, onOpen, onDelete }: Props) {
   return (
-    <div className="kanban-board">
-      {COLUMNS.map((col, colIndex) => {
-        const cardsInCol = todos.filter((t) => t.status === col.status)
+    <div className="kanban">
+      {BOARD_COLUMNS.map((col, ci) => {
+        const items = tasks.filter((t) => t.status === col.status)
+        const prev = BOARD_COLUMNS[ci - 1]
+        const next = BOARD_COLUMNS[ci + 1]
         return (
-          <div key={col.status} className="kanban-col">
-            <div className="kanban-col-header">
-              <span className="kanban-col-title">{col.label}</span>
-              <span className="kanban-col-count">{cardsInCol.length}</span>
+          <section key={col.status} className={'kcol' + (col.status === 'done' ? ' done' : '')} aria-label={col.label}>
+            <div className="kcol-h">
+              <span>{col.label}</span>
+              <span className="cnt-chip">{items.length}</span>
             </div>
-            <div className="kanban-cards">
-              {cardsInCol.length === 0 && <div className="kanban-empty">Nothing here.</div>}
-              {cardsInCol.map((t) => {
-                const due = todoDueDisplay(t)
-                const assignment = todoAssignmentLabel(t, teams)
-                const prevCol = COLUMNS[colIndex - 1]
-                const nextCol = COLUMNS[colIndex + 1]
-                return (
-                  <div key={t.id} className="kanban-card">
-                    <p className="kanban-card-text">{t.text}</p>
-                    <div className="todo-meta">
-                      <span className={`tag ${t.tag}`}>{todoTagLabel(t.tag)}</span>
-                      {t.sys && <span className="todo-sys">{t.sys}</span>}
-                      <span className={due.today ? 'todo-due today' : 'todo-due'}>{due.text}</span>
-                      {assignment && <span className="todo-assigned">{assignment}</span>}
-                    </div>
-                    <div className="kanban-card-footer">
-                      <div className="kanban-move-group">
-                        <button
-                          type="button"
-                          className="kanban-move-btn"
-                          disabled={!prevCol}
-                          title={prevCol ? `Move to ${prevCol.label}` : undefined}
-                          aria-label="Move to previous column"
-                          onClick={() => prevCol && onMoveStatus(t.id, prevCol.status)}
-                        >
-                          <ChevronLeft style={{ width: 14, height: 14 }} />
+            {!items.length && (
+              <p className="muted" style={{ margin: 0, padding: '8px 4px' }}>
+                Nothing here.
+              </p>
+            )}
+            {items.map((t) => {
+              const canFwd = !!next && !(next.status === 'done' && !t.canFinish)
+              return (
+                <article key={t.key} className="tcard">
+                  <div className="row">
+                    <span className={`prio ${t.tag}`}>{todoTagLabel(t.tag)}</span>
+                    {t.sysTag && <span className="tag">{t.sysTag}</span>}
+                    <span className={'muted' + (t.late && col.status !== 'done' ? ' ws-due-late' : '')} style={{ marginLeft: 'auto' }}>
+                      {t.dueText}
+                    </span>
+                  </div>
+                  <p>
+                    <button type="button" className="ws-tbtn" onClick={() => onOpen(t)} title={t.pre ? 'Open in Pre-Arc' : 'Edit task'}>
+                      {t.text}
+                    </button>
+                  </p>
+                  <div className="between">
+                    <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Icon name="users" size={14} /> {t.who || 'Unassigned'}
+                    </span>
+                    <div className="row">
+                      {onDelete && !t.pre && (
+                        <button type="button" className="mini-btn" onClick={() => onDelete(t)} aria-label="Delete task" title="Delete">
+                          <Icon name="trash" size={14} />
                         </button>
-                        <button
-                          type="button"
-                          className="kanban-move-btn"
-                          disabled={!nextCol}
-                          title={nextCol ? `Move to ${nextCol.label}` : undefined}
-                          aria-label="Move to next column"
-                          onClick={() => nextCol && onMoveStatus(t.id, nextCol.status)}
-                        >
-                          <ChevronRight style={{ width: 14, height: 14 }} />
+                      )}
+                      {prev && (
+                        <button type="button" className="mini-btn" onClick={() => onMove(t, prev.status)} aria-label={`Move back to ${prev.label}`}>
+                          <Icon name="chevronLeft" size={14} />
                         </button>
-                      </div>
-                      <div className="todo-actions">
-                        <button className="icon-btn" title="Edit" onClick={() => onEdit(t)} aria-label="Edit task">
-                          <Pencil />
+                      )}
+                      {canFwd && (
+                        <button type="button" className="mini-btn" onClick={() => onMove(t, next.status)}>
+                          {col.status === 'todo' ? 'Start' : 'Done'}
+                          <Icon name="chevronRight" size={14} />
                         </button>
-                        <button className="icon-btn" title="Delete" onClick={() => onDelete(t.id)} aria-label="Delete task">
-                          <Trash2 />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   </div>
-                )
-              })}
-            </div>
-          </div>
+                </article>
+              )
+            })}
+          </section>
         )
       })}
     </div>

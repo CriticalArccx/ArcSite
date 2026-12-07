@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Save } from 'lucide-react'
 import type { MilestoneStatusStyles } from '../../../lib/api'
 import type { Milestone } from '../types'
+import { StatusBadge } from '../../../arclab/ui'
+import { MILESTONE_BADGE, niceStatusLabel } from '../milestones'
 
 type Props = {
   value: MilestoneStatusStyles
@@ -25,7 +26,7 @@ function stylesEqual(a: MilestoneStatusStyles, b: MilestoneStatusStyles): boolea
  */
 export default function MilestoneStatusStylesManager({ value, canEdit, loading, onSave }: Props) {
   const [draft, setDraft] = useState<MilestoneStatusStyles>(value)
-  const [msg, setMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'q-hint' })
+  const [msg, setMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'muted' })
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -38,66 +39,60 @@ export default function MilestoneStatusStylesManager({ value, canEdit, loading, 
   async function save() {
     if (disabled) return
     setBusy(true)
-    setMsg({ text: 'Saving…', cls: 'q-hint' })
+    setMsg({ text: 'Saving…', cls: 'muted' })
     try {
       await onSave(draft)
-      setMsg({ text: 'Saved app-wide.', cls: 'q-hint ok' })
+      setMsg({ text: 'Saved app-wide.', cls: 'ws-ok' })
     } catch (err) {
-      setMsg({ text: 'Failed: ' + (err instanceof Error ? err.message : String(err)), cls: 'q-hint err' })
+      setMsg({ text: 'Failed: ' + (err instanceof Error ? err.message : String(err)), cls: 'ws-err' })
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div style={{ marginTop: 22, maxWidth: 640 }}>
-      <p className="wf-subtitle">Deliverable Status Labels &amp; Colors</p>
-      <div className="q-hint" style={{ marginTop: 0, marginBottom: 10 }}>
-        What each status bucket is called and what color it shows as — the thresholds above decide
-        which bucket a deliverable falls into, this just controls how that bucket looks.
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {ORDER.map((key) => (
-          <div key={key} style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
-            <div className="form-field" style={{ marginBottom: 0, flex: 1 }}>
-              <label>{key === 'complete' ? 'Complete' : key === 'go' ? 'Go' : key === 'caution' ? 'Caution' : 'Hold'} label</label>
-              <input
-                type="text"
-                value={draft[key].label}
-                disabled={disabled}
-                onChange={(e) => setDraft((d) => ({ ...d, [key]: { ...d[key], label: e.target.value } }))}
-              />
+    <div className="stack-s" style={{ maxWidth: 640 }}>
+      <h3 className="h3">Status labels and colours</h3>
+      <span className="muted">What each status is called and the colour its progress ring shows. The thresholds decide which status a deliverable is in.</span>
+      <div className="stack-s">
+        {ORDER.map((key) => {
+          const name = key === 'complete' ? 'Complete' : key === 'go' ? 'Go' : key === 'caution' ? 'Caution' : 'Hold'
+          return (
+            <div key={key} className="row" style={{ alignItems: 'flex-end', flexWrap: 'nowrap' }}>
+              <div className="field" style={{ flex: 1, minWidth: 0 }}>
+                <label htmlFor={`ms-st-${key}`}>{name} label</label>
+                <input
+                  id={`ms-st-${key}`}
+                  className="input"
+                  type="text"
+                  value={draft[key].label}
+                  disabled={disabled}
+                  onChange={(e) => setDraft((d) => ({ ...d, [key]: { ...d[key], label: e.target.value } }))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`ms-sc-${key}`}>Colour</label>
+                <input
+                  id={`ms-sc-${key}`}
+                  type="color"
+                  className="input"
+                  value={draft[key].color}
+                  disabled={disabled}
+                  style={{ width: 52, padding: 4, cursor: disabled ? 'default' : 'pointer' }}
+                  onChange={(e) => setDraft((d) => ({ ...d, [key]: { ...d[key], color: e.target.value } }))}
+                />
+              </div>
+              <StatusBadge status={MILESTONE_BADGE[key]} label={niceStatusLabel(draft[key].label) || '—'} />
             </div>
-            <div className="form-field" style={{ marginBottom: 0 }}>
-              <label>Color</label>
-              <input
-                type="color"
-                value={draft[key].color}
-                disabled={disabled}
-                style={{ width: 44, height: 36, padding: 2, cursor: disabled ? 'default' : 'pointer' }}
-                onChange={(e) => setDraft((d) => ({ ...d, [key]: { ...d[key], color: e.target.value } }))}
-              />
-            </div>
-            <span
-              className="status-chip"
-              style={{ color: draft[key].color, background: `${draft[key].color}24`, whiteSpace: 'nowrap' }}
-            >
-              {draft[key].label || '—'}
-            </span>
-          </div>
-        ))}
+          )
+        })}
       </div>
-      <button
-        className="seal-submit-btn"
-        type="button"
-        style={{ maxWidth: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12 }}
-        disabled={disabled || !dirty}
-        onClick={save}
-      >
-        <Save style={{ width: 15, height: 15 }} />
-        Save
-      </button>
-      <div className={msg.cls}>{msg.text || (!canEdit ? 'Only admins can change settings.' : '')}</div>
+      <div className="row">
+        <button className="btn btn-primary" type="button" disabled={disabled || !dirty} onClick={save}>
+          Save labels
+        </button>
+        <span className={msg.cls}>{msg.text || (!canEdit ? 'Only admins can change settings.' : '')}</span>
+      </div>
     </div>
   )
 }

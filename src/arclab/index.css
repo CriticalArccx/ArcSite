@@ -1,0 +1,57 @@
+/* ArcLab design system + the ArcSite redesign screens. Imported once from App.tsx. */
+@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;430;500;600;700&display=swap');
+@import './tokens.css';
+@import './bundle.css';
+@import './arcsite.css';
+@import './prearc.css';
+@import './legacy.css';
+
+html, body, #root{margin:0;padding:0;min-height:100%}
+html{background:#141718}
+html.lite-root{background:#f3f2ee}
+.as-root{min-height:100vh;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+.as-root a, .as-root button, .as-root input, .as-root select, .as-root [role="button"]{touch-action:manipulation}
+@media (prefers-reduced-motion: reduce){.as-root *{animation:none !important;transition:none !important}}
+
+/* Pieces the redesign uses that are not in its shared stylesheet */
+.link-btn{all:unset;cursor:pointer;font:600 14px/1.5 'Roboto',sans-serif;color:var(--lp-ink,#358537)}
+.link-btn:hover{text-decoration:underline;text-underline-offset:3px}
+.link-btn:focus-visible{outline:2px solid #4ebd4f;outline-offset:2px}
+.as-root .brand-logo{width:36px;height:36px;border-radius:8px;display:block}
+.as-root .ca-word{font:700 13px/1 'Roboto',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--neutrals-lightmode-light-mode-Textsecondary)}
+.as-root .ca-word b{color:#4ebd4f;font-weight:700}
+.proj-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:50;min-width:240px;background:var(--neutrals-lightmode-light-mode-Surface);border:1px solid var(--neutrals-lightmode-light-mode-Border);border-radius:8px;box-shadow:0 12px 28px rgba(20,23,24,.24);padding:6px;display:flex;flex-direction:column;gap:2px}
+.proj-opt{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;min-height:40px;padding:6px 10px;border-radius:6px;cursor:pointer;font:430 14px/1.4 'Roboto',sans-serif;color:var(--neutrals-lightmode-light-mode-Textprimary)}
+.proj-opt:hover{background:var(--neutrals-lightmode-light-mode-Subtle)}
+.proj-opt.on{background:var(--Arc-Green-tint);box-shadow:inset 3px 0 0 #4ebd4f}
+.proj-opt:focus-visible{outline:2px solid #4ebd4f;outline-offset:-2px}
+.user-menu{right:0;left:auto}
+select.input{appearance:auto}
+.input:focus{outline:2px solid #4ebd4f;outline-offset:0}
+.matte .drawer{background:#1c1f21}
+.matte .ba-modal{background:#1c1f21;color:#f3f2ee}
+.matte .ba-foot{background:#181b1c;border-top-color:#35342f}
+.matte .ba-lab{color:#d6d3cb}
+.matte .ba-list,.matte .ba-table{border-color:#35342f}
+.matte .ba-opt{border-bottom-color:#2c2f32}.matte .ba-opt:hover{background:#24272a}
+.matte .ba-th{background:#24272a;color:#b5afa2}
+.matte .ba-tr{border-bottom-color:#2c2f32}
+.matte .dd-btn,.matte .ed-input{background:#1c1f21;border-color:#5a5954;color:#f3f2ee}
+.matte .dd-pop,.matte .add-ask{background:#1c1f21;border-color:#5a5954}
+.matte .dd-search{background:#141718;border-color:#5a5954;color:#f3f2ee}
+.matte .dd-opt,.matte .add-opt{color:#f3f2ee}.matte .dd-opt:hover,.matte .add-opt:hover{background:#24272a}
+.matte .dd-opt.on{background:#1f2a20;color:#8cd48d}
+.matte .ed-head,.matte .mx-headrow{background:#24272a}
+.matte .ed-row,.matte .mx-line{border-bottom-color:#2c2f32}
+.matte .mx-row,.matte .mx-subrow{background:#1c1f21}.matte .mx-row:hover{background:#24272a}
+.matte .grp-head.boxed{background:#1c1f21;border-color:#35342f}
+.matte .grp-head:hover{background:#24272a}
+.matte .pf-node{background:#1c1f21;border-color:#35342f;color:#f3f2ee}
+.matte .g-row{color:#f3f2ee;border-bottom-color:#2c2f32}.matte .g-row:hover{background:#181b1c}.matte .g-row.sel{background:#1f2a20}
+.matte .roll-i{background:#1c1f21;border-color:#35342f;color:#d6d3cb}.matte .roll-i b{color:#f3f2ee}
+.matte .rec{color:#f3f2ee}.matte .rec:hover{background:#181b1c}
+.matte .vote{background:transparent;border-color:#5a5954;color:#f3f2ee}
+.matte .vote.on{background:rgba(78,189,79,.14);border-color:#4ebd4f;color:#8cd48d}
+.matte .tb-sep{background:#35342f}
+.matte .banner{background:#1f2a20;color:#8cd48d}
+.matte .open-list li{color:#f3f2ee}

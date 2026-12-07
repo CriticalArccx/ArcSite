@@ -1,277 +1,386 @@
-import { useState } from 'react'
-import { Send } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import type { ShellContext } from '../ShellContext'
+import { useSendChatTestMessage } from '../../../lib/api'
+import { useTheme } from '../../../arclab/theme'
+import type { Theme } from '../../../arclab/theme'
+import { Card, Notice, Switch, Tabs } from '../../../arclab/ui'
 import WorkflowsBuilder from './WorkflowsBuilder'
 import AuthorizedUsersManager from './AuthorizedUsersManager'
-import { Field, ToggleField } from './SettingsControls'
-import { useSendChatTestMessage } from '../../../lib/api'
 
-type Props = {
-  jointPackEnabled: boolean
-  netaTrackerEnabled: boolean
-  assetAttributesEnabled: boolean
-  cxAlloyLinkBaseDetected: { domain: string; projectId: string } | null
-  cxalloyLinkBaseOverride: string
-  googleChatWebhookUrl: string
-  showTodo: boolean
-  showMilestones: boolean
-  showSchedule: boolean
-  showChecklists: boolean
-  showIssues: boolean
-  showSubmittals: boolean
-  showLessonsLearned: boolean
-  showTamperSeals: boolean
-  showRtft: boolean
-  showEquipmentTracker: boolean
-  /** Broader than isAdmin — any signed-in, authorized ArcSite user. Only used here for Workflows
-   * (item catalog + building workflows), which isn't admin-restricted. */
-  canEdit: boolean
-  /** From arcapp_authorized_users.role === 'admin' — every other field on this page requires this,
-   * not just canEdit. Settings is specifically an admin-only page; editors can see it (so they
-   * know what's configured) but every control is disabled for them. */
-  isAdmin: boolean
-  /** Separate, looser gate for Workflows specifically — see Dashboard.tsx for why. */
-  canManageWorkflows: boolean
-  loading: boolean
-  onSaveSetting: (key: string, value: string) => Promise<void>
-}
+type TabId = 'users' | 'modules' | 'wf' | 'int'
+const TABS: Array<{ value: TabId; label: string }> = [
+  { value: 'users', label: 'Authorized users' },
+  { value: 'modules', label: 'Modules and tabs' },
+  { value: 'wf', label: 'Workflows' },
+  { value: 'int', label: 'Integrations' },
+]
+
+const THEME_OPTS: Array<{ value: Theme; label: string; pv: string }> = [
+  { value: 'dark', label: 'Dark (default)', pv: 'd' },
+  { value: 'light', label: 'Light', pv: 'l' },
+]
 
 /**
- * As of 2026-10-26, this is deliberately NOT the home for most settings anymore — each module
- * (Checklists, Issues, Joint Packs, NETA Tracker, Submittals) has its own collapsed-by-default
- * "Settings" section on its own page now (ModuleSettingsSection.tsx), configuring just that
- * module. What's left here is specifically what doesn't belong to one module:
- *
- *  - CxAlloy project override — used by both Checklist and Issue deep links (and Equipment
- *    Tracker auto-detection), not any one of them.
- *  - Each module's own enable/disable toggle (Joint Pack Photos / Asset Attributes / NETA
- *    Tracker) — has to live here rather than on the module's own page, since that page (and its
- *    Sidebar nav item) doesn't exist to show the toggle on while it's off. Everything else about
- *    those modules (script URLs, folder IDs, To-Do settings) moved to their own pages, since
- *    those only matter once you can already reach the page.
- *  - Workflows — has no page of its own to live on.
- *  - Authorized Users — app-wide access control, not a module.
+ * Settings (ArcLab redesign "Settings"): the per-device Appearance picker, then four tabs —
+ * Authorized users, Modules and tabs, Workflows and Integrations. Each module's own settings
+ * (script URLs, folders, To-Do options) live on that module's page; what's here is app-wide or
+ * decides whether a module exists at all. Everyone can view; only admins can change (Workflows
+ * stay open to any editor, as before).
  */
-export default function SettingsPanel({
-  jointPackEnabled,
-  netaTrackerEnabled,
-  assetAttributesEnabled,
-  cxAlloyLinkBaseDetected,
-  cxalloyLinkBaseOverride,
-  googleChatWebhookUrl,
-  showTodo,
-  showMilestones,
-  showSchedule,
-  showChecklists,
-  showIssues,
-  showSubmittals,
-  showLessonsLearned,
-  showTamperSeals,
-  showRtft,
-  showEquipmentTracker,
-  canEdit,
-  isAdmin,
-  canManageWorkflows,
-  loading,
-  onSaveSetting,
-}: Props) {
+export default function SettingsPanel({ ctx }: { ctx: ShellContext }) {
+  const [params, setParams] = useSearchParams()
+  const raw = params.get('tab')
+  const tab: TabId = TABS.some((t) => t.value === raw) ? (raw as TabId) : 'users'
+  const setTab = (t: TabId) => {
+    const next = new URLSearchParams(params)
+    if (t === 'users') next.delete('tab')
+    else next.set('tab', t)
+    setParams(next, { replace: true })
+  }
+  const [theme, setTheme] = useTheme()
+  const { isAdmin } = ctx
+
   return (
-    <section className="panel" id="settings">
-      <div className="panel-header">
-        <div className="panel-header-left">
-          <h2 className="panel-title">Settings</h2>
-          <span className="panel-count">app-wide</span>
+    <>
+      <Card style={{ display: 'block' }}>
+        <div className="stack" style={{ padding: 4 }}>
+          <div className="between">
+            <div className="stack-s" style={{ gap: 0 }}>
+              <h2 className="h2">Appearance</h2>
+              <span className="muted">Just for you, on this device. Dark is the default.</span>
+            </div>
+          </div>
+          <div className="row" role="radiogroup" aria-label="Theme" style={{ gap: 12 }}>
+            {THEME_OPTS.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                role="radio"
+                className={'theme-pick' + (theme === o.value ? ' on' : '')}
+                aria-checked={theme === o.value}
+                onClick={() => setTheme(o.value)}
+              >
+                <span className={`tp-prev ${o.pv}`} aria-hidden="true">
+                  <i />
+                  <span>
+                    <b className="g" />
+                    <b />
+                    <b />
+                  </span>
+                </span>
+                <span>{o.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      {!isAdmin && (
-        <div className="q-hint" style={{ padding: '0 20px 12px' }}>
-          You can see how this project is configured, but only an admin can change it.
-        </div>
-      )}
-      <div className="panel-body">
-        <div className="q-hint" style={{ marginBottom: 16, maxWidth: 560 }}>
-          Most settings now live on the page they configure — look for a &quot;Settings&quot;
-          button on Checklists, Issues, Joint Packs, NETA Tracker, and Submittals. What&apos;s here
-          is either used by more than one page, or controls whether a page/module exists at all.
-        </div>
-        <Field
-          label="CxAlloy project override — domain/project id"
-          hint={
-            `Format: domain/projectId, e.g. google.cxalloy.com/70. Checklist/Issue deep links use this ` +
-            `to build their URL. Auto-detected from this project's Equipment Tracker data by default ` +
-            (cxAlloyLinkBaseDetected
-              ? `(currently detected: ${cxAlloyLinkBaseDetected.domain}/${cxAlloyLinkBaseDetected.projectId}) — leave blank to keep using that.`
-              : `— nothing detected yet for this project (no Equipment Tracker data synced, or none of it has a link field). Set this manually until it does.`)
-          }
-          initial={cxalloyLinkBaseOverride}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('cxalloy_link_base_override', v)}
-        />
-        <h3 style={{ marginTop: 28, marginBottom: 4 }}>Sidebar tabs</h3>
-        <div className="q-hint" style={{ marginBottom: 14, maxWidth: 560 }}>
-          Hide a tab this project doesn&apos;t use — it just disappears from the Sidebar, nothing is
-          deleted. Dashboard and Settings are always shown. Checklists/Issues and Tamper Seals/RTFT
-          also need their underlying capability wired up (see the project switcher section above) —
-          turning one on here won&apos;t show it if that isn&apos;t ready yet.
-        </div>
-        <ToggleField
-          label="To-Do"
-          hint="The To-Do tab (Teams, task assignment, the Board/List views)."
-          initial={showTodo}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_todo', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Deliverables"
-          hint="The Milestones/Deliverables tab."
-          initial={showMilestones}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_milestones', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Activities"
-          hint="The Activities/Schedule tab."
-          initial={showSchedule}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_schedule', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Checklists"
-          hint="The Checklists tab (also requires this project's CxAlloy actions to be wired up)."
-          initial={showChecklists}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_checklists', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Issues"
-          hint="The Issues tab (also requires this project's CxAlloy actions to be wired up)."
-          initial={showIssues}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_issues', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Submittals"
-          hint="The Submittals tab."
-          initial={showSubmittals}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_submittals', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Lessons Learned"
-          hint="The Lessons Learned tab."
-          initial={showLessonsLearned}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_lessons_learned', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Tamper Seals"
-          hint="The Tamper Seals tab (also requires this project's own Assets/RTFT tables)."
-          initial={showTamperSeals}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_tamper_seals', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="RTFT"
-          hint="The RTFT tab (also requires this project's own Assets/RTFT tables)."
-          initial={showRtft}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_rtft', v ? '' : 'false')}
-        />
-        <ToggleField
-          label="Equipment Tracker"
-          hint="The Equipment Tracker tab."
-          initial={showEquipmentTracker}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('show_equipment_tracker', v ? '' : 'false')}
-        />
+      </Card>
 
-        <h3 style={{ marginTop: 28, marginBottom: 4 }}>Modules</h3>
-        <ToggleField
-          label="Joint Pack Photos enabled for this project"
-          hint="Turns on the Joint Packs page and its Sidebar nav item. Requires this project's own Joint Pack Sheet + Apps Script to already be deployed (see README) — turning this on before that's ready shows a clean 'not wired up yet' error instead of breaking anything. The rest of Joint Pack Photos' settings (script URL, Drive folder) are on the Joint Packs page itself once this is on."
-          initial={jointPackEnabled}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('joint_pack_enabled', v ? 'true' : '')}
-        />
-        <ToggleField
-          label="Asset Attributes enabled for this project"
-          hint="Turns on the Asset Attributes page and its Sidebar nav item. Separate from Checklists/Issues — these are pre-existing LaunchPad actions on this project's shared Apps Script, so this can work even where Checklists/Issues can't yet, or vice versa."
-          initial={assetAttributesEnabled}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('asset_attributes_enabled', v ? 'true' : '')}
-        />
-        <ToggleField
-          label="NETA Tracker enabled for this project"
-          hint="Turns on the NETA Tracker page and its Sidebar nav item. Requires this project's own NETA Sheet + Apps Script to already be deployed (see README) — turning this on before that's ready shows a clean 'not wired up yet' error instead of breaking anything. The rest of NETA Tracker's settings (script URL, To-Do) are on the NETA Tracker page itself once this is on."
-          initial={netaTrackerEnabled}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('neta_tracker_enabled', v ? 'true' : '')}
-        />
-        <Field
-          label="Google Chat webhook URL"
-          hint={
-            'Posts a message here whenever a critical to-do or a new lesson learned is logged. In the target ' +
-            'Google Chat space: Apps & integrations → Webhooks → Add webhook, then paste the URL it gives you. ' +
-            "Leave blank to turn Chat notifications off for this project. The interactive bot (type \"/status\", " +
-            '"/todo", or "/lesson" to it) is a separate setup — see the Google Chat section of README.md.'
-          }
-          initial={googleChatWebhookUrl}
-          canEdit={isAdmin}
-          loading={loading}
-          onSave={(v) => onSaveSetting('google_chat_webhook_url', v)}
-        />
-        {isAdmin && googleChatWebhookUrl && <ChatTestButton />}
+      <Tabs tabs={TABS} value={tab} onChange={setTab} label="Settings sections" />
 
-        <WorkflowsBuilder canEdit={canManageWorkflows} canEditItems={canEdit} />
+      {!isAdmin && tab !== 'wf' && <Notice>You can see how this project is configured, but only an admin can change it.</Notice>}
 
-        <AuthorizedUsersManager canEdit={isAdmin} />
-      </div>
-    </section>
+      {tab === 'users' && <AuthorizedUsersManager canEdit={isAdmin} />}
+      {tab === 'modules' && <ModulesTab ctx={ctx} />}
+      {tab === 'wf' && <WorkflowsBuilder canEdit={ctx.canManageWorkflows} canEditItems={ctx.canEdit} />}
+      {tab === 'int' && <IntegrationsTab ctx={ctx} />}
+    </>
   )
 }
 
-/** Separate from the Field above so it can show its own send-in-flight / success / failure state
- * without that state getting wiped by Field's own `initial` effect on every settings refetch. */
-function ChatTestButton() {
-  const sendTestFn = useSendChatTestMessage()
-  const [msg, setMsg] = useState<{ text: string; cls: string }>({ text: '', cls: 'q-hint' })
+/* ---------- Modules and tabs ---------- */
 
-  async function send() {
-    setMsg({ text: 'Sending…', cls: 'q-hint' })
+function ModulesTab({ ctx }: { ctx: ShellContext }) {
+  const canEdit = ctx.isAdmin && !ctx.settingsLoading
+  const mods: Array<{ key: string; label: string; desc: string; on: boolean }> = [
+    { key: 'joint_pack_enabled', label: 'Joint Pack Photos', desc: 'Top, side and bottom photos saved to Drive. Needs this project’s Joint Pack Sheet and Apps Script deployed first.', on: ctx.jointPackEnabled },
+    { key: 'asset_attributes_enabled', label: 'Asset Attributes', desc: 'Nameplate and spec data, with photo scan.', on: ctx.assetAttributesEnabled },
+    { key: 'neta_tracker_enabled', label: 'NETA Tracker', desc: 'The project’s NETA sheet inside ArcSite. Needs this project’s NETA Sheet and Apps Script deployed first.', on: ctx.netaTrackerEnabled },
+  ]
+  const tabsVis: Array<{ key: string; label: string; on: boolean }> = [
+    { key: 'show_prearc', label: 'Pre-Arc', on: ctx.showPreArc },
+    { key: 'show_todo', label: 'To-Do', on: ctx.showTodo },
+    { key: 'show_milestones', label: 'Deliverables', on: ctx.showMilestones },
+    { key: 'show_schedule', label: 'Activities', on: ctx.showSchedule },
+    { key: 'show_checklists', label: 'Checklists', on: ctx.showChecklists },
+    { key: 'show_issues', label: 'Issues', on: ctx.showIssues },
+    { key: 'show_submittals', label: 'Submittals', on: ctx.showSubmittals },
+    { key: 'show_lessons_learned', label: 'Lessons Learned', on: ctx.showLessonsLearned },
+    { key: 'show_tamper_seals', label: 'Tamper Seals', on: ctx.showTamperSeals },
+    { key: 'show_rtft', label: 'RTFT', on: ctx.showRtft },
+    { key: 'show_equipment_tracker', label: 'Equipment Tracker', on: ctx.showEquipmentTracker },
+  ]
+  return (
+    <div className="as-grid2">
+      <Card style={{ display: 'block' }}>
+        <div className="stack-s" style={{ padding: 4 }}>
+          <h2 className="h2">Modules</h2>
+          <span className="muted">Turn per-project modules on or off. A module’s own settings are on its page once it’s on.</span>
+          <div>
+            {mods.map((m) => (
+              <SettingSwitch
+                key={m.key}
+                label={m.label}
+                desc={m.desc}
+                on={m.on}
+                disabled={!canEdit}
+                onSave={(v) => ctx.onSaveSetting(m.key, v ? 'true' : '')}
+              />
+            ))}
+          </div>
+        </div>
+      </Card>
+      <Card style={{ display: 'block' }}>
+        <div className="stack-s" style={{ padding: 4 }}>
+          <h2 className="h2">Sidebar tabs</h2>
+          <span className="muted">
+            Hiding a tab tidies the menu; it doesn’t restrict access. Dashboard and Settings are always shown. Checklists, Issues, Tamper Seals and RTFT also need the project wired up for them.
+          </span>
+          <div>
+            {tabsVis.map((m) => (
+              <SettingSwitch
+                key={m.key}
+                label={m.label}
+                ariaLabel={`Show ${m.label}`}
+                on={m.on}
+                disabled={!canEdit}
+                onSave={(v) => ctx.onSaveSetting(m.key, v ? '' : 'false')}
+              />
+            ))}
+          </div>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+/** One `.set-row` with a switch. Flips immediately, saves, and rolls back with a message on failure. */
+function SettingSwitch({
+  label,
+  desc,
+  ariaLabel,
+  on,
+  disabled,
+  onSave,
+}: {
+  label: string
+  desc?: string
+  ariaLabel?: string
+  on: boolean
+  disabled: boolean
+  onSave: (v: boolean) => Promise<void>
+}) {
+  const [pending, setPending] = useState<boolean | null>(null)
+  const [error, setError] = useState('')
+  const shown = pending ?? on
+
+  useEffect(() => {
+    if (pending !== null && pending === on) setPending(null)
+  }, [on, pending])
+
+  async function flip(v: boolean) {
+    setPending(v)
+    setError('')
     try {
-      await sendTestFn.trigger().result
-      setMsg({ text: 'Sent — check the Google Chat space.', cls: 'q-hint ok' })
+      await onSave(v)
+      // The settings refetch normally brings `on` round to match (clearing `pending` above); don't
+      // leave the switch locked if it never does.
+      window.setTimeout(() => setPending(null), 8000)
     } catch (err) {
-      setMsg({ text: 'Failed: ' + (err instanceof Error ? err.message : String(err)), cls: 'q-hint err' })
+      setPending(null)
+      setError('Couldn’t save: ' + (err instanceof Error ? err.message : String(err)))
     }
   }
 
   return (
-    <div style={{ marginBottom: 22, maxWidth: 560 }}>
+    <div className="set-row" style={{ flexWrap: 'wrap' }}>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        {desc ? (
+          <>
+            <b style={{ fontWeight: 600 }}>{label}</b>
+            <br />
+            <span className="muted">{desc}</span>
+          </>
+        ) : (
+          label
+        )}
+      </span>
+      <Switch on={shown} onChange={(v) => void flip(v)} label={ariaLabel ?? label} disabled={disabled || pending !== null} />
+      {error && (
+        <span className="muted" role="alert" style={{ flexBasis: '100%', color: '#d64545' }}>
+          {error}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/* ---------- Integrations ---------- */
+
+function IntegrationsTab({ ctx }: { ctx: ShellContext }) {
+  const canEdit = ctx.isAdmin
+  const detected = ctx.cxAlloyLinkBaseDetected
+  return (
+    <div className="as-grid2">
+      <Card style={{ display: 'block' }}>
+        <div className="stack" style={{ padding: 4 }}>
+          <h2 className="h2">CxAlloy project</h2>
+          <TextSetting
+            id="se-cx"
+            label="CxAlloy address override"
+            placeholder={detected ? `${detected.domain}/${detected.projectId}` : 'e.g. google.cxalloy.com/70'}
+            initial={ctx.cxalloyLinkBaseOverride}
+            canEdit={canEdit}
+            loading={ctx.settingsLoading}
+            onSave={(v) => ctx.onSaveSetting('cxalloy_link_base_override', v)}
+          />
+          <span className="muted">
+            Format: domain/projectId. Checklist and Issue links use it. Leave blank to use the auto-detected address
+            {detected ? (
+              <>
+                {' '}
+                (currently <span className="mono">{`${detected.domain}/${detected.projectId}`}</span>, from Equipment Tracker data).
+              </>
+            ) : (
+              '. Nothing has been detected for this project yet, so set it here until Equipment Tracker data with links is synced.'
+            )}
+          </span>
+        </div>
+      </Card>
+      <Card style={{ display: 'block' }}>
+        <div className="stack" style={{ padding: 4 }}>
+          <h2 className="h2">Google Chat</h2>
+          <TextSetting
+            id="se-hook"
+            label="Webhook URL"
+            placeholder="https://chat.googleapis.com/v1/spaces/…"
+            initial={ctx.googleChatWebhookUrl}
+            canEdit={canEdit}
+            loading={ctx.settingsLoading}
+            onSave={(v) => ctx.onSaveSetting('google_chat_webhook_url', v)}
+          />
+          {canEdit && <ChatTestButton disabled={!ctx.googleChatWebhookUrl} />}
+          <span className="muted">
+            Critical To-Dos and new lessons post here. In the Chat space: Apps &amp; integrations → Webhooks → Add webhook, then paste the URL. Leave blank to turn
+            notifications off. The interactive bot (/status, /todo, /lesson) is set up separately — see the README.
+          </span>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+/** A text setting with its own Save button, shown once the value differs from what's stored. */
+function TextSetting({
+  id,
+  label,
+  placeholder,
+  initial,
+  canEdit,
+  loading,
+  onSave,
+}: {
+  id: string
+  label: string
+  placeholder?: string
+  initial: string
+  canEdit: boolean
+  loading: boolean
+  onSave: (v: string) => Promise<void>
+}) {
+  const [value, setValue] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null)
+
+  useEffect(() => {
+    setValue(initial)
+  }, [initial])
+
+  const dirty = value.trim() !== initial.trim()
+
+  async function save() {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await onSave(value.trim())
+      setMsg({ text: 'Saved.', err: false })
+    } catch (err) {
+      setMsg({ text: 'Couldn’t save: ' + (err instanceof Error ? err.message : String(err)), err: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="stack-s">
+      <div className="field">
+        <label htmlFor={id}>{label}</label>
+        <input
+          id={id}
+          className="input"
+          value={value}
+          placeholder={placeholder}
+          disabled={!canEdit || loading || busy}
+          onChange={(e) => {
+            setValue(e.target.value)
+            setMsg(null)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && dirty) void save()
+          }}
+        />
+      </div>
+      {canEdit && dirty && (
+        <div className="row">
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+          <button type="button" className="btn btn-outline" disabled={busy} onClick={() => setValue(initial)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {msg && (
+        <span className="muted" role={msg.err ? 'alert' : 'status'} style={{ color: msg.err ? '#d64545' : 'var(--lp-ink)' }}>
+          {msg.text}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Its own state, so a settings refetch doesn't wipe the send result. */
+function ChatTestButton({ disabled }: { disabled: boolean }) {
+  const sendTestFn = useSendChatTestMessage()
+  const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null)
+
+  async function send() {
+    setMsg({ text: 'Sending…', err: false })
+    try {
+      await sendTestFn.trigger().result
+      setMsg({ text: 'Sent. Check the Google Chat space.', err: false })
+    } catch (err) {
+      setMsg({ text: 'Failed: ' + (err instanceof Error ? err.message : String(err)), err: true })
+    }
+  }
+
+  return (
+    <div className="stack-s">
       <button
-        className="seal-submit-btn"
         type="button"
-        style={{ maxWidth: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-        disabled={sendTestFn.loading}
-        onClick={send}
+        className="btn btn-outline"
+        style={{ alignSelf: 'flex-start' }}
+        disabled={disabled || sendTestFn.loading}
+        title={disabled ? 'Save a webhook URL first' : undefined}
+        onClick={() => void send()}
       >
-        <Send style={{ width: 15, height: 15 }} />
         Send test message
       </button>
-      {msg.text && <div className={msg.cls}>{msg.text}</div>}
+      {msg && (
+        <span className="muted" role={msg.err ? 'alert' : 'status'} style={{ color: msg.err ? '#d64545' : undefined }}>
+          {msg.text}
+        </span>
+      )}
     </div>
   )
 }

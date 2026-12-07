@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { Save } from 'lucide-react'
 import { useGetAssetOptions } from '../../../lib/api'
 import MultiSelectPicker from './MultiSelectPicker'
 
@@ -48,12 +47,12 @@ export default function SubmittalExemptAssetsManager({ value, canEdit, loading, 
   }
 
   return (
-    <div style={{ marginTop: 26, maxWidth: 640 }}>
-      <p className="wf-subtitle">Assets Exempt From Submittal Review</p>
-      <div className="q-hint" style={{ marginTop: 0, marginBottom: 10 }}>
-        These assets never need a submittal — they&apos;re excluded from the Submittals page&apos;s
-        &quot;missing a submittal&quot; count entirely, instead of just sitting there unreviewed.
-      </div>
+    <div className="stack">
+      <span className="muted">
+        These assets never need a submittal — they&apos;re left out of the &quot;missing a submittal&quot; count entirely, instead of
+        sitting there unreviewed.
+      </span>
+      {assetsFn.error && <span className="q-hint err">Couldn&apos;t load assets ({assetsFn.error}).</span>}
       <MultiSelectPicker
         label={`Exempt assets (${selected.length} selected)`}
         options={assets}
@@ -62,17 +61,14 @@ export default function SubmittalExemptAssetsManager({ value, canEdit, loading, 
         placeholder="Search assets…"
         disabled={disabled}
       />
-      <button
-        className="seal-submit-btn"
-        type="button"
-        style={{ maxWidth: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8 }}
-        disabled={disabled || !dirty}
-        onClick={save}
-      >
-        <Save style={{ width: 15, height: 15 }} />
-        Save
-      </button>
-      <div className={msg.cls}>{msg.text || (!canEdit ? 'Only admins can change settings.' : '')}</div>
+      <div className="row">
+        {canEdit && (
+          <button className="btn btn-primary" type="button" disabled={disabled || !dirty} onClick={save}>
+            Save
+          </button>
+        )}
+        <span className={msg.cls}>{msg.text || (!canEdit ? 'Only admins can change exempt assets.' : '')}</span>
+      </div>
     </div>
   )
 }

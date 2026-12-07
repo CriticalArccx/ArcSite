@@ -790,9 +790,9 @@ export function useSaveEquipmentTrackerSettings() {
 // its own script and its own URL, stored in arcapp_settings (not launchpad_projects — that row's
 // google_script_url is CxAlloy's and shared with LaunchPad; this one is ArcSite-only). Photos
 // themselves upload straight to Drive from that same script (DriveApp, running as the script's
-// owner) into whatever folder ID is set on the Settings page, so no separate Drive connection is
-// needed — see JointPackPhotoScript.gs (given to the user to deploy; not committed to this repo,
-// same as CxAlloy's script isn't) for the doGet/doPost implementation.
+// owner) under whatever folder ID is set in the Joint Packs module settings, one subfolder per
+// joint pack ("Building - Asset - Joint Pack #"), so no separate Drive connection is needed. The
+// script is apps-script/joint-pack-photos/Code.gs.
 // ---------------------------------------------------------------------------
 
 async function getJointPackScriptUrl(): Promise<string> {
@@ -1339,6 +1339,7 @@ export type AppSettings = {
   showTamperSeals: boolean
   showRtft: boolean
   showEquipmentTracker: boolean
+  showPreArc: boolean
 }
 export type MilestoneStatusStyle = { label: string; color: string }
 export type MilestoneStatusStyles = Record<Milestone['status'], MilestoneStatusStyle>
@@ -1441,6 +1442,7 @@ async function loadSettings(): Promise<AppSettings> {
     showTamperSeals: parseVisible(map.get('show_tamper_seals')),
     showRtft: parseVisible(map.get('show_rtft')),
     showEquipmentTracker: parseVisible(map.get('show_equipment_tracker')),
+    showPreArc: parseVisible(map.get('show_prearc')),
   }
 }
 export function useGetSettings() {
@@ -1491,6 +1493,7 @@ const ALLOWED_SETTING_KEYS = new Set([
   'show_tamper_seals',
   'show_rtft',
   'show_equipment_tracker',
+  'show_prearc',
 ])
 async function saveSetting(params: { key: string; value: string }): Promise<{ key: string; value: string }> {
   if (!ALLOWED_SETTING_KEYS.has(params.key)) throw new Error(`Unknown setting key: ${params.key}`)

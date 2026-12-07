@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, Settings as SettingsIcon } from 'lucide-react'
+import { Icon } from '../../../arclab/ui'
 
 /**
  * Collapsed-by-default "Settings" drawer embedded at the top of a module's own page (Checklists,
@@ -27,19 +27,25 @@ export default function ModuleSettingsSection({ children, open: openProp, onOpen
   const open = openProp ?? openState
   const setOpen = onOpenChange ?? setOpenState
   return (
-    <div className="wf-form" style={{ marginBottom: 18 }}>
+    <div className="surface" style={{ padding: 0 }}>
       <button
         type="button"
-        className="wf-btn"
-        style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+        className="grp-head"
+        style={{ minHeight: 52, padding: '0 20px', borderRadius: 12 }}
         onClick={() => setOpen(!open)}
         aria-expanded={open}
       >
-        <SettingsIcon style={{ width: 13, height: 13 }} />
-        Settings
-        {open ? <ChevronDown style={{ width: 13, height: 13 }} /> : <ChevronRight style={{ width: 13, height: 13 }} />}
+        <span className={'caret' + (open ? ' open' : '')}>
+          <Icon name="chevronRight" size={16} />
+        </span>
+        <Icon name="settings" size={18} />
+        Module settings
       </button>
-      {open && <div style={{ marginTop: 14 }}>{children}</div>}
+      {open && (
+        <div className="stack" style={{ padding: '4px 20px 20px', borderTop: '1px solid var(--neutrals-lightmode-light-mode-Subtle)' }}>
+          {children}
+        </div>
+      )}
     </div>
   )
 }

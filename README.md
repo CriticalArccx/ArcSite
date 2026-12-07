@@ -297,8 +297,10 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   was seeded with the toggle on to preserve its existing behavior; SAN-NT1B starts off.
   Redeploying the script as a new version of the same deployment keeps the same URL; only a
   brand-new deployment needs this field updated.
-- The script itself (`doGet`/`doPost`, not committed to this repo — see `JointPackPhotoScript.gs`
-  shared separately, same as CxAlloy's script isn't committed here either) needs to be pasted into
+- The script itself is `apps-script/joint-pack-photos/Code.gs`. Each joint pack's photos go in their
+  own folder inside the Joint Pack Photos folder, named "Building - Asset - Joint Pack #"; after
+  updating the script, run `moveExistingJointPackPhotos` once to file earlier photos the same way.
+  It needs to be pasted into
   **Extensions → Apps Script** on the "Joint Pack Photo - STY4A" spreadsheet and deployed as a web
   app (**Execute as: Me**, **Who has access: Anyone**) — its Drive permission is whatever Google
   account owns that deployment, so that account needs write access to the destination folder.
@@ -1465,3 +1467,80 @@ supabase/
   schema.sql                 arcapp_workflows / arcapp_settings table definitions (already applied)
   policies.sql                RLS policies — applied ones + recommended-but-pending ones
 ```
+
+## Pre-Arc — PIM checklist, task flow and Google Workspace automations
+
+The Pre-Arc screen (`/prearc`, `src/pages/arcapp/pages/PreArcPage.tsx` + `src/pages/arcapp/prearc/`)
+turns the Project Initiation Meeting answers into the pre-arc task list, scheduled back from SR-0
+in working days. All the rules (task catalogue, which tasks the answers keep, statuses, dates,
+proof rules, automation rules) live in `src/pages/arcapp/prearc/core.ts`.
+
+**Database.** Run `supabase/prearc.sql` once in the Supabase SQL editor (after `schema.sql` and
+`policies.sql`). It creates `arcapp_prearc_state` (one row per project setting: answers, dates,
+team, gear lists ...), `arcapp_prearc_tasks` (per-task status, assignee, automation on/off, proof
+rules), `arcapp_prearc_entries` (notes and proofs) and `arcapp_prearc_runs` (automation log,
+written only by the Edge Function), with RLS and realtime. Until it is run the screen shows a
+"not set up yet" notice.
+
+**Automations.** Deploy the Edge Function and update the arclab@ Apps Script:
+
+1. Paste the current `apps-script/arclab-mailer/Code.gs` into the existing "ArcLab mailer" script
+   (signed in as arclab@criticalarccx.com), then Deploy → Manage deployments → edit → New version,
+   and approve the new Calendar / Drive / Sheets permissions. Optional: Services → add "Google
+   Calendar API" (identifier `Calendar`) so meeting invites get a Meet link.
+2. `supabase functions deploy prearc-automations` (keeps JWT verification on). It uses the same
+   `ARCLAB_MAILER_URL` / `ARCLAB_MAILER_SECRET` secrets as `seal-decision-email`. Optional secrets:
+   `ARCSITE_URL` (the app's address for links in emails; defaults to the caller's origin),
+   `PREARC_INTERNAL_DOMAINS` (comma-separated domains internal recipients may use; default
+   `criticalarccx.com`), `PREARC_CRON_SECRET` (only for the schedule in step 4).
+3. In Pre-Arc → Automations → Project Drive, paste the project's Drive folder (shared with
+   arclab@ as an editor) and, optionally, the Right the First Time template sheet.
+4. Optional schedule: the end of `supabase/prearc.sql` has commented `pg_cron` jobs for the
+   Monday weekly digest and the critical-path alerts.
+
+`supabase/functions/prearc-automations/core.ts` is a verbatim copy of
+`src/pages/arcapp/prearc/core.ts` (the function needs the same rules). After changing the original,
+copy it over: `cp src/pages/arcapp/prearc/core.ts supabase/functions/prearc-automations/core.ts`,
+then redeploy the function.
+
+What each automation really does: Gmail sends (invites, external review packages with a calendar
+due date and a 2-day reminder, purchase requests, Ask-later reminders, welcome emails, weekly
+digest) go out from arclab@. Calendar automations book the task on its start date at 10:00 (a
+placeholder time) and invite the people named for it. Drive/Sheets automations create the folder
+or sheet in the project Drive and share it with the task's people. Google Chat can only post
+through the project webhook: creating the site team space and adding members is logged as a
+**manual** step with the member list posted to the project space. Internal recipients must be
+ArcSite users or on an allowed domain; only External team contacts can be outside addresses, and
+they only receive the review template. The browser only says which automation to run; the
+function builds every message from the stored data.
+
+**To-Do board.** `loadMyPreArcTodos()` and `setPreArcTaskStatus()` in `src/lib/prearcApi.ts` give
+the To-Do screen each person's Pre-Arc tasks (the design's Pre-Arc "inbox"); a task links back with
+`/prearc?tab=flow&task=<task name>`.
+
+## ArcLab redesign (ARC-609)
+
+ArcSite follows the "ArcSite — ArcLab redesign" design.
+
+- **Look and theme:** the ArcLab design tokens, Roboto, and light or dark theme. Dark is the default. People switch with the sun/moon button in the header or under Settings → Appearance.
+- **Where the code lives:** everything shared is in `src/arclab/`:
+  - `tokens.css` and `bundle.css`: the design system;
+  - `arcsite.css`: the design's screen styles;
+  - `ui.tsx`: React components;
+  - `modules.ts`: each module's name, page-band text and help text;
+  - `HelpWidget.tsx`: the Help & Training panel.
+- **Old stylesheet:** `src/arcapp.css` was removed. The README sections above that mention it describe the old look.
+- **Help & Training:** the "?" button on every screen opens the current module's overview and its step-by-step guides. Admins add, edit and remove ScribeHow guides right in the panel.
+
+### Supabase files to run (Supabase SQL editor, in this order; each can be run again safely)
+
+1. `supabase/arclab-redesign.sql` creates `arcapp_trainings`, which holds the Help & Training guides.
+2. `supabase/prearc.sql` creates the Pre-Arc tables. The Pre-Arc section above lists the rest of its setup.
+3. `supabase/equipment-phase-events.sql` records the date each Equipment Tracker phase completes, for the tracker's Calendar view.
+4. `supabase/workflow-names.sql` is optional. It adds a name to each workflow.
+
+Until a file is run, its feature shows a notice instead of failing.
+
+### One-off settings
+
+On each project, an admin pastes the NETA Google Sheet link into NETA Tracker → Module settings → "Google Sheet link". "Open sheet" uses that link.

@@ -1,7 +1,9 @@
 import { useEffect, useState, useMemo } from 'react'
-import { Plus, GripVertical, Pencil, Trash2, X } from 'lucide-react'
+import type { CSSProperties } from 'react'
 import { useGetActivityOptions, useGetWorkflowItems, useGetWorkflows, useSaveWorkflows } from '../../../lib/api'
+import { getWorkflowNames, saveWorkflowName } from '../../../lib/workflowNames'
 import { itemLabels, type WorkflowItem } from '../workflowItems'
+import { Card, EmptyState, Field, Icon, Modal, Notice } from '../../../arclab/ui'
 import WorkflowItemsManager from './WorkflowItemsManager'
 
 type Workflow = { id: string; activities: string[]; items: string[] }
@@ -14,10 +16,19 @@ function newId(): string {
 type Props = {
   /** Gates creating/editing/deleting Workflows (activity → items links). */
   canEdit: boolean
-  /** Gates the Workflow Items catalog below it — kept separate, still editor-only. */
+  /** Gates the Workflow items catalog beside it. */
   canEditItems: boolean
 }
 
+const CHECK_ROW: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, fontSize: 14, cursor: 'pointer' }
+const BOX: CSSProperties = { width: 18, height: 18, accentColor: '#4ebd4f', flex: 'none' }
+
+/**
+ * Settings → Workflows: each workflow links one or more Activity types to the ordered on-site
+ * items shown when one is logged (ActivityDrawer). Left: the workflows; right: the item catalog
+ * (WorkflowItemsManager). New/edit opens a modal with activity and item pickers and the on-site
+ * order (drag, or the arrow buttons on touch screens).
+ */
 export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
   const activitiesFn = useGetActivityOptions()
   const itemsFn = useGetWorkflowItems()
@@ -25,14 +36,18 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
   const saveFn = useSaveWorkflows()
 
   const [workflows, setWorkflows] = useState<Workflow[]>([])
+  /** null = the name column isn't there yet (supabase/workflow-names.sql not applied). */
+  const [names, setNames] = useState<Record<string, string> | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [formName, setFormName] = useState('')
   const [formActivities, setFormActivities] = useState<string[]>([])
   const [formItems, setFormItems] = useState<string[]>([]) // ordered
   const [activitySearch, setActivitySearch] = useState('')
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
   const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState('')
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [overIndex, setOverIndex] = useState<number | null>(null)
 
@@ -40,6 +55,7 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
     void activitiesFn.trigger()
     void itemsFn.trigger()
     void workflowsFn.trigger()
+    void getWorkflowNames().then(setNames)
   }
   useEffect(() => {
     load()
@@ -52,21 +68,12 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
 
   const activities = (activitiesFn.data as string[] | undefined) ?? []
   const catalog = (itemsFn.data as WorkflowItem[] | undefined) ?? []
-  // Retired items stay renderable on existing workflows, but can't be added to new ones.
-  // Alphabetical, not by catalog sort order — the only order that matters is set per-workflow
-  // below ("Order shown on-site"), so this list is just for finding items to check off.
-  const selectableItems = useMemo(
-    () => catalog.filter((i) => i.enabled).sort((a, b) => a.label.localeCompare(b.label)),
-    [catalog],
-  )
+  // Retired items stay on existing workflows but can't be added to new ones. Alphabetical here;
+  // the order that matters is set per workflow.
+  const selectableItems = useMemo(() => catalog.filter((i) => i.enabled).sort((a, b) => a.label.localeCompare(b.label)), [catalog])
   const LABELS = useMemo(() => itemLabels(catalog), [catalog])
 
-  const state =
-    activitiesFn.error || workflowsFn.error || itemsFn.error
-      ? 'error'
-      : !activitiesFn.data || !workflowsFn.data || !itemsFn.data
-        ? 'loading'
-        : 'ready'
+  const state = activitiesFn.error || workflowsFn.error || itemsFn.error ? 'error' : !activitiesFn.data || !workflowsFn.data || !itemsFn.data ? 'loading' : 'ready'
 
   // Activities already claimed by OTHER workflows (excluded from the picker).
   const claimedByOthers = useMemo(() => {
@@ -80,13 +87,12 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
 
   const availableActivities = useMemo(() => {
     const q = activitySearch.trim().toLowerCase()
-    return activities.filter(
-      (a) => !claimedByOthers.has(a.toLowerCase()) && (!q || a.toLowerCase().includes(q)),
-    )
+    return activities.filter((a) => !claimedByOthers.has(a.toLowerCase()) && (!q || a.toLowerCase().includes(q)))
   }, [activities, claimedByOthers, activitySearch])
 
   function openNew() {
     setEditingId(null)
+    setFormName('')
     setFormActivities([])
     setFormItems([])
     setActivitySearch('')
@@ -95,6 +101,7 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
   }
   function openEdit(w: Workflow) {
     setEditingId(w.id)
+    setFormName(names?.[w.id] ?? '')
     setFormActivities([...w.activities])
     setFormItems(w.items.filter((i) => LABELS[i]))
     setActivitySearch('')
@@ -114,19 +121,12 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
     setFormItems((prev) => (checked ? [...prev.filter((k) => k !== key), key] : prev.filter((k) => k !== key)))
   }
 
-  // "Select all" acts on what's currently listed (i.e. respects the search filter);
-  // "Deselect all" clears the whole selection, including anything filtered out of view.
+  // "Select all" acts on what's listed (respects the search); "Deselect all" clears everything.
   function selectAllActivities() {
     setFormActivities((prev) => Array.from(new Set([...prev, ...availableActivities])))
   }
-  function deselectAllActivities() {
-    setFormActivities([])
-  }
   function selectAllItems() {
     setFormItems((prev) => [...prev, ...selectableItems.map((i) => i.key).filter((k) => !prev.includes(k))])
-  }
-  function deselectAllItems() {
-    setFormItems([])
   }
 
   function reorder(from: number, to: number) {
@@ -147,14 +147,13 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
 
   async function save() {
     if (formActivities.length === 0) {
-      setFormError('Choose at least one Activity.')
+      setFormError('Choose at least one activity.')
       return
     }
     if (formItems.length === 0) {
       setFormError('Select at least one item.')
       return
     }
-    // Guard: none of the chosen activities may belong to another workflow.
     const conflict = formActivities.find((a) => claimedByOthers.has(a.toLowerCase()))
     if (conflict) {
       setFormError(`"${conflict}" already belongs to another workflow.`)
@@ -168,6 +167,10 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
     setFormError('')
     try {
       await persist(next)
+      if (names !== null && (names[wf.id] ?? '') !== formName.trim()) {
+        await saveWorkflowName(wf.id, formName)
+        setNames({ ...names, [wf.id]: formName.trim() })
+      }
       closeForm()
     } catch (err) {
       setFormError('Failed to save: ' + (err instanceof Error ? err.message : String(err)))
@@ -178,258 +181,279 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
 
   async function confirmDelete(id: string) {
     setSaving(true)
+    setDeleteError('')
     try {
       await persist(workflows.filter((w) => w.id !== id))
       setDeleteId(null)
-    } catch {
-      /* keep confirm open; nothing else to surface here */
+    } catch (err) {
+      setDeleteError('Failed to delete: ' + (err instanceof Error ? err.message : String(err)))
     } finally {
       setSaving(false)
     }
   }
 
+  const deleting = workflows.find((w) => w.id === deleteId) ?? null
+  const titleOf = (w: Workflow) => names?.[w.id] || w.activities.join(', ')
+
   return (
-    <>
-      {state === 'ready' && (
-        <WorkflowItemsManager items={catalog} workflows={workflows} canEdit={canEditItems} onChanged={() => itemsFn.trigger()} />
-      )}
-
-      <div style={{ marginTop: 26 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 6, flexWrap: 'wrap' }}>
-          <div>
-            <p className="wf-subtitle">Workflows</p>
-            <div className="q-hint" style={{ marginTop: 0 }}>
-              Link one or more Activity types to the ordered set of on-site modules shown when they&apos;re logged.
+    <div className="as-split-w">
+      <Card style={{ display: 'block' }}>
+        <div className="stack" style={{ padding: 4 }}>
+          <div className="between">
+            <div className="stack-s" style={{ gap: 0 }}>
+              <h2 className="h2">Workflows</h2>
+              <span className="muted">Link Activity types to the ordered on-site items shown when they’re logged.</span>
             </div>
+            {canEdit && state === 'ready' && (
+              <button type="button" className="btn btn-secondary" onClick={openNew}>
+                <Icon name="plus" size={16} />
+                New workflow
+              </button>
+            )}
           </div>
-          {canEdit && !formOpen && (
-            <button className="seal-add-btn" style={{ width: 'auto', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }} onClick={openNew}>
-              <Plus style={{ width: 14, height: 14 }} /> New Workflow
-            </button>
+
+          {state === 'loading' && <EmptyState>Loading workflows…</EmptyState>}
+          {state === 'error' && (
+            <EmptyState tone="error">
+              Couldn’t load workflows or activities.{' '}
+              <button type="button" className="link-btn" onClick={load}>
+                Retry
+              </button>
+            </EmptyState>
           )}
-        </div>
-
-        {!canEdit && <div className="q-hint">Sign in to manage workflows.</div>}
-
-        {state === 'loading' && <div className="q-hint">Loading workflows…</div>}
-        {state === 'error' && (
-          <div className="table-error" style={{ padding: '16px 0' }}>
-            Couldn&apos;t load workflows or activities.
-            <br />
-            <button className="retry-btn" onClick={load}>Retry</button>
-          </div>
-        )}
-
-        {state === 'ready' && (
-          <>
-            {formOpen && canEdit && (
-              <div className="wf-form">
-                <div className="form-field">
-                  <div className="wf-field-head">
-                    <label>Activities (select one or more)</label>
-                    <div className="wf-bulk">
-                      <button
-                        type="button"
-                        className="wf-link-btn"
-                        disabled={availableActivities.length === 0 || availableActivities.every((a) => formActivities.includes(a))}
-                        onClick={selectAllActivities}
-                      >
-                        Select all{activitySearch.trim() ? ' shown' : ''}
-                      </button>
-                      <span className="wf-bulk-sep">·</span>
-                      <button type="button" className="wf-link-btn" disabled={formActivities.length === 0} onClick={deselectAllActivities}>
-                        Deselect all
-                      </button>
-                    </div>
-                  </div>
-                  {formActivities.length > 0 && (
-                    <div className="wf-chips" style={{ marginBottom: 8 }}>
-                      {formActivities.map((a) => (
-                        <span className="wf-chip" key={a}>
-                          {a}
-                          <button
-                            className="wf-remove"
-                            style={{ marginLeft: 2 }}
-                            title="Remove"
-                            onClick={() => toggleActivity(a, false)}
-                          >
-                            <X style={{ width: 12, height: 12 }} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <input
-                    type="text"
-                    placeholder="Search activities…"
-                    value={activitySearch}
-                    onChange={(e) => setActivitySearch(e.target.value)}
-                  />
-                  <div
-                    style={{
-                      marginTop: 6,
-                      maxHeight: 180,
-                      overflowY: 'auto',
-                      border: '1px solid var(--border-strong)',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--bg-elev)',
-                      padding: '4px 10px',
-                    }}
-                  >
-                    {availableActivities.length === 0 ? (
-                      <div className="wf-order-empty">No matching activities.</div>
-                    ) : (
-                      availableActivities.map((a) => (
-                        <label key={a} className="wf-check-row">
-                          <input
-                            type="checkbox"
-                            checked={formActivities.includes(a)}
-                            onChange={(e) => toggleActivity(a, e.target.checked)}
-                          />
-                          {a}
-                        </label>
-                      ))
-                    )}
-                  </div>
-                </div>
-
-                <div className="form-field">
-                  <div className="wf-field-head">
-                    <label>Items to include</label>
-                    <div className="wf-bulk">
-                      <button
-                        type="button"
-                        className="wf-link-btn"
-                        disabled={selectableItems.every((i) => formItems.includes(i.key))}
-                        onClick={selectAllItems}
-                      >
-                        Select all
-                      </button>
-                      <span className="wf-bulk-sep">·</span>
-                      <button type="button" className="wf-link-btn" disabled={formItems.length === 0} onClick={deselectAllItems}>
-                        Deselect all
-                      </button>
-                    </div>
-                  </div>
-                  <div className="wf-check-grid">
-                    {selectableItems.map((it) => {
-                      const checked = formItems.includes(it.key)
-                      return (
-                        <label key={it.key} className="wf-check-row" title={it.description || undefined}>
-                          <input type="checkbox" checked={checked} onChange={(e) => toggleItem(it.key, e.target.checked)} />
-                          {it.label}
-                        </label>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <div className="form-field">
-                  <label>Order shown on-site (drag to reorder)</label>
-                  {formItems.length === 0 ? (
-                    <div className="wf-order-empty">Check items above to add them here.</div>
-                  ) : (
-                    <div className="wf-order-list">
-                      {formItems.map((key, idx) => (
-                        <div
-                          key={key}
-                          className={`wf-order-item${dragIndex === idx ? ' dragging' : ''}${overIndex === idx && dragIndex !== idx ? ' drag-over' : ''}`}
-                          draggable
-                          onDragStart={() => setDragIndex(idx)}
-                          onDragOver={(e) => {
-                            e.preventDefault()
-                            if (overIndex !== idx) setOverIndex(idx)
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault()
-                            if (dragIndex !== null) reorder(dragIndex, idx)
-                            setDragIndex(null)
-                            setOverIndex(null)
-                          }}
-                          onDragEnd={() => {
-                            setDragIndex(null)
-                            setOverIndex(null)
+          {state === 'ready' && workflows.length === 0 && <EmptyState>No workflows yet. Create one to get started.</EmptyState>}
+          {state === 'ready' &&
+            workflows.map((w) => {
+              const items = w.items.filter((i) => LABELS[i])
+              return (
+                <div className="wf-item" key={w.id}>
+                  <div className="between" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+                    <span className="stack-s" style={{ gap: 0, minWidth: 0 }}>
+                      <b style={{ fontWeight: 600 }}>{titleOf(w)}</b>
+                      {names?.[w.id] ? <span className="muted">{w.activities.join(', ')}</span> : null}
+                    </span>
+                    {canEdit && (
+                      <span className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
+                        <button type="button" className="icon-btn" aria-label={`Edit workflow ${titleOf(w)}`} onClick={() => openEdit(w)}>
+                          <Icon name="edit" size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`Delete workflow ${titleOf(w)}`}
+                          onClick={() => {
+                            setDeleteError('')
+                            setDeleteId(w.id)
                           }}
                         >
-                          <span className="wf-grip" aria-hidden>
-                            <GripVertical style={{ width: 15, height: 15 }} />
-                          </span>
-                          <span className="wf-order-num">{idx + 1}</span>
-                          <span className="wf-order-label">{LABELS[key]}</span>
-                          <button className="wf-remove" title="Remove" onClick={() => toggleItem(key, false)}>
-                            &times;
-                          </button>
-                        </div>
-                      ))}
+                          <Icon name="trash" size={18} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  {items.map((it, idx) => (
+                    <div key={it} className="row" style={{ padding: '6px 8px', background: 'var(--as-sunk)', borderRadius: 6, flexWrap: 'nowrap' }}>
+                      <span className="wf-num">{idx + 1}</span>
+                      <span style={{ flex: 1, fontSize: 14 }}>{LABELS[it]}</span>
                     </div>
-                  )}
+                  ))}
                 </div>
+              )
+            })}
+          {!canEdit && <span className="muted">Sign in as an editor to manage workflows.</span>}
+        </div>
+      </Card>
 
-                {formError && <div className="q-hint err">{formError}</div>}
+      {state === 'ready' ? (
+        <WorkflowItemsManager items={catalog} workflows={workflows} canEdit={canEditItems} onChanged={() => itemsFn.trigger()} />
+      ) : (
+        <Card style={{ display: 'block' }}>
+          <div className="stack-s" style={{ padding: 4 }}>
+            <h2 className="h2">Workflow items</h2>
+            <EmptyState>{state === 'error' ? 'Couldn’t load the item list.' : 'Loading…'}</EmptyState>
+          </div>
+        </Card>
+      )}
 
-                <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-                  <button className="seal-submit-btn" style={{ maxWidth: 160 }} disabled={saving} onClick={save}>
-                    {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Save Workflow'}
-                  </button>
-                  <button className="wf-btn" style={{ padding: '0 16px' }} disabled={saving} onClick={closeForm}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
+      {formOpen && canEdit && (
+        <Modal
+          title={editingId ? 'Edit workflow' : 'New workflow'}
+          onClose={closeForm}
+          width={760}
+          hint={formError ? <span style={{ color: '#d64545' }}>{formError}</span> : undefined}
+          footer={
+            <div className="row">
+              <button type="button" className="btn btn-outline" disabled={saving} onClick={closeForm}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>
+                {saving ? 'Saving…' : editingId ? 'Save changes' : 'Save workflow'}
+              </button>
+            </div>
+          }
+        >
+          <div className="stack">
+            {names !== null && (
+              <Field label="Name (optional)" htmlFor="wf-name">
+                <input id="wf-name" className="input" value={formName} placeholder="e.g. Functional test" onChange={(e) => setFormName(e.target.value)} />
+              </Field>
             )}
 
-            {workflows.length === 0 && !formOpen ? (
-              <div className="q-hint" style={{ padding: '8px 0' }}>No workflows yet. Create one to get started.</div>
-            ) : (
-              <div className="wf-list">
-                {workflows.map((w) => (
-                  <div className="wf-card" key={w.id}>
-                    <div className="wf-card-head">
-                      <div className="wf-chips">
-                        {w.activities.map((a) => (
-                          <span className="wf-chip" key={a} style={{ color: 'var(--text)', background: 'var(--bg-elev)', borderColor: 'var(--border-strong)' }}>
-                            {a}
-                          </span>
-                        ))}
-                      </div>
-                      {canEdit && (
-                        <div className="wf-actions">
-                          {deleteId === w.id ? (
-                            <div className="wf-confirm">
-                              Delete?
-                              <button className="wf-btn danger" disabled={saving} onClick={() => confirmDelete(w.id)}>
-                                {saving ? '…' : 'Yes, delete'}
-                              </button>
-                              <button className="wf-btn" disabled={saving} onClick={() => setDeleteId(null)}>Cancel</button>
-                            </div>
-                          ) : (
-                            <>
-                              <button className="wf-btn" style={{ display: 'flex', alignItems: 'center', gap: 5 }} onClick={() => openEdit(w)}>
-                                <Pencil style={{ width: 12, height: 12 }} /> Edit
-                              </button>
-                              <button className="wf-btn danger" style={{ display: 'flex', alignItems: 'center', gap: 5 }} onClick={() => setDeleteId(w.id)}>
-                                <Trash2 style={{ width: 12, height: 12 }} /> Delete
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div className="wf-chips">
-                      {w.items.filter((i) => LABELS[i]).map((i, idx) => (
-                        <span className="wf-chip" key={i}>
-                          <span className="n">{idx + 1}</span>
-                          {LABELS[i]}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+            <div className="field">
+              <div className="between">
+                <span className="flabel">Activities</span>
+                <span className="row" style={{ gap: 12 }}>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    style={{ fontSize: 13 }}
+                    disabled={availableActivities.length === 0 || availableActivities.every((a) => formActivities.includes(a))}
+                    onClick={selectAllActivities}
+                  >
+                    Select all{activitySearch.trim() ? ' shown' : ''}
+                  </button>
+                  <button type="button" className="link-btn" style={{ fontSize: 13 }} disabled={formActivities.length === 0} onClick={() => setFormActivities([])}>
+                    Deselect all
+                  </button>
+                </span>
+              </div>
+              {formActivities.length > 0 && (
+                <div className="row" style={{ gap: 6 }}>
+                  {formActivities.map((a) => (
+                    <span key={a} className="chip" style={{ gap: 4, paddingRight: 4 }}>
+                      {a}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${a}`}
+                        onClick={() => toggleActivity(a, false)}
+                        style={{ all: 'unset', cursor: 'pointer', display: 'inline-flex', width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <Icon name="close" size={14} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <input className="input" type="search" placeholder="Search activities…" aria-label="Search activities" value={activitySearch} onChange={(e) => setActivitySearch(e.target.value)} />
+              <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--neutrals-lightmode-light-mode-Border)', borderRadius: 6, padding: '4px 12px' }}>
+                {availableActivities.length === 0 ? (
+                  <span className="muted">No matching activities.</span>
+                ) : (
+                  availableActivities.map((a) => (
+                    <label key={a} style={CHECK_ROW}>
+                      <input type="checkbox" style={BOX} checked={formActivities.includes(a)} onChange={(e) => toggleActivity(a, e.target.checked)} />
+                      {a}
+                    </label>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="field">
+              <div className="between">
+                <span className="flabel">Items to include</span>
+                <span className="row" style={{ gap: 12 }}>
+                  <button type="button" className="link-btn" style={{ fontSize: 13 }} disabled={selectableItems.every((i) => formItems.includes(i.key))} onClick={selectAllItems}>
+                    Select all
+                  </button>
+                  <button type="button" className="link-btn" style={{ fontSize: 13 }} disabled={formItems.length === 0} onClick={() => setFormItems([])}>
+                    Deselect all
+                  </button>
+                </span>
+              </div>
+              <div className="as-grid2" style={{ gap: '0 16px' }}>
+                {selectableItems.map((it) => (
+                  <label key={it.key} style={CHECK_ROW} title={it.description || undefined}>
+                    <input type="checkbox" style={BOX} checked={formItems.includes(it.key)} onChange={(e) => toggleItem(it.key, e.target.checked)} />
+                    {it.label}
+                  </label>
                 ))}
               </div>
-            )}
-          </>
-        )}
-      </div>
-    </>
+            </div>
+
+            <div className="field">
+              <span className="flabel">Order shown on-site</span>
+              <span className="muted">Drag to reorder, or use the arrows.</span>
+              {formItems.length === 0 ? (
+                <span className="muted">Check items above to add them here.</span>
+              ) : (
+                <div className="stack-s" style={{ gap: 6 }}>
+                  {formItems.map((key, idx) => (
+                    <div
+                      key={key}
+                      className="row"
+                      draggable
+                      onDragStart={() => setDragIndex(idx)}
+                      onDragOver={(e) => {
+                        e.preventDefault()
+                        if (overIndex !== idx) setOverIndex(idx)
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        if (dragIndex !== null) reorder(dragIndex, idx)
+                        setDragIndex(null)
+                        setOverIndex(null)
+                      }}
+                      onDragEnd={() => {
+                        setDragIndex(null)
+                        setOverIndex(null)
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        background: 'var(--as-sunk)',
+                        borderRadius: 6,
+                        flexWrap: 'nowrap',
+                        cursor: 'grab',
+                        opacity: dragIndex === idx ? 0.5 : 1,
+                        boxShadow: overIndex === idx && dragIndex !== idx ? 'inset 0 2px 0 #4ebd4f' : undefined,
+                      }}
+                    >
+                      <span className="muted" aria-hidden="true">
+                        ⋮⋮
+                      </span>
+                      <span className="wf-num">{idx + 1}</span>
+                      <span style={{ flex: 1, fontSize: 14 }}>{LABELS[key]}</span>
+                      <button type="button" className="icon-btn" aria-label={`Move ${LABELS[key]} up`} disabled={idx === 0} onClick={() => reorder(idx, idx - 1)}>
+                        <Icon name="chevronLeft" size={18} style={{ transform: 'rotate(90deg)' }} />
+                      </button>
+                      <button type="button" className="icon-btn" aria-label={`Move ${LABELS[key]} down`} disabled={idx === formItems.length - 1} onClick={() => reorder(idx, idx + 1)}>
+                        <Icon name="chevronDown" size={18} />
+                      </button>
+                      <button type="button" className="icon-btn" aria-label={`Remove ${LABELS[key]}`} onClick={() => toggleItem(key, false)}>
+                        <Icon name="close" size={18} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {deleting && (
+        <Modal
+          title="Delete workflow?"
+          onClose={() => setDeleteId(null)}
+          footer={
+            <div className="row">
+              <button type="button" className="btn btn-outline" disabled={saving} onClick={() => setDeleteId(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" style={{ background: '#d64545', color: '#fff' }} disabled={saving} onClick={() => void confirmDelete(deleting.id)}>
+                {saving ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          }
+        >
+          <div className="stack-s">
+            <p style={{ margin: 0 }}>
+              <b>{titleOf(deleting)}</b> will be removed. Its activities go back to showing every enabled item.
+            </p>
+            {deleteError && <Notice warn>{deleteError}</Notice>}
+          </div>
+        </Modal>
+      )}
+    </div>
   )
 }

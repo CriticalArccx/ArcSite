@@ -1,0 +1,13 @@
+/* Equipment Tracker (ArcLab redesign) — the few bits arcsite.css doesn't theme. */
+
+/* Column value filter popover: the design's dd-pop, on theme tokens so it works in dark mode. */
+.eq-filter-pop{background:var(--neutrals-lightmode-light-mode-Surface);border-color:var(--neutrals-lightmode-light-mode-Borderstrong);color:var(--neutrals-lightmode-light-mode-Textprimary)}
+.eq-filter-pop .dd-opt{color:var(--neutrals-lightmode-light-mode-Textprimary)}
+.eq-filter-pop .dd-opt:hover{background:var(--as-sunk)}
+.eq-filter-pop .dd-opt.on{background:var(--Arc-Green-tint);color:var(--lp-ink)}
+.eq-filter-pop .dd-search{background:var(--neutrals-lightmode-light-mode-Surface);color:var(--neutrals-lightmode-light-mode-Textprimary);border-color:var(--neutrals-lightmode-light-mode-Borderstrong)}
+
+/* Touch targets on tablet. */
+@media (max-width: 1100px){
+  .eq-filter-pop .dd-opt{min-height:44px}
+}
