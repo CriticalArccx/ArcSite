@@ -297,8 +297,10 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   was seeded with the toggle on to preserve its existing behavior; SAN-NT1B starts off.
   Redeploying the script as a new version of the same deployment keeps the same URL; only a
   brand-new deployment needs this field updated.
-- The script itself (`doGet`/`doPost`, not committed to this repo — see `JointPackPhotoScript.gs`
-  shared separately, same as CxAlloy's script isn't committed here either) needs to be pasted into
+- The script itself is `apps-script/joint-pack-photos/Code.gs`. Each joint pack's photos go in their
+  own folder inside the Joint Pack Photos folder, named "Building - Asset - Joint Pack #"; after
+  updating the script, run `moveExistingJointPackPhotos` once to file earlier photos the same way.
+  It needs to be pasted into
   **Extensions → Apps Script** on the "Joint Pack Photo - STY4A" spreadsheet and deployed as a web
   app (**Execute as: Me**, **Who has access: Anyone**) — its Drive permission is whatever Google
   account owns that deployment, so that account needs write access to the destination folder.
