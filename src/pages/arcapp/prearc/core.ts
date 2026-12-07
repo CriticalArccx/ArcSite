@@ -203,7 +203,7 @@ export const AUTO_RULES: Array<[RegExp, Service, string, string, boolean]> = [
   [/^Add team full team members to Google site chat/i, 'Chat', 'Adds every named team member to the project Google Chat space.', 'At SR-1, and again whenever someone joins a group', true],
   [/^Invite initial members to BlueBeam Session/i, 'Gmail', 'Emails the BlueBeam session link and Session ID to the initial site team.', 'When the BlueBeam session is built', true],
   [/^Invite initial users to CxAlloy project/i, 'Gmail', 'Emails CxAlloy project invitations to the initial site team.', 'When the CxAlloy project is created', true],
-  [/^Invite initial users to ArcSite/i, 'Gmail', 'Emails ArcSite sign-in invitations to the initial site team.', 'When ArcSite is developed', true],
+  [/^Invite initial users to ArcSite/i, 'Gmail', 'Gives the initial site team ArcSite access to the project and emails them a sign-in invitation.', 'When ArcSite is developed', true],
   [/External Review|External LaunchPad Bridge review|External Asset List Review/, 'Gmail', 'Emails the review package to the client and GC contacts, puts the due date on their calendar, and sends a reminder two days before it is due.', 'When the item is ready for external review', false],
   [/meeting$/i, 'Calendar', 'Sends a Google Calendar invite with a Meet link to everyone involved.', 'As soon as the meeting is ready to book', false],
   [/training/i, 'Calendar', 'Books the training on Google Calendar and invites the attendees.', 'As soon as the training is ready to book', false],
