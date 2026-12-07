@@ -112,6 +112,7 @@ export type AutomationRequest =
   | { action: 'task'; taskId: string }
   | { action: 'ready' }
   | { action: 'welcome'; group: string; name: string }
+  | { action: 'access' }
   | { action: 'std'; rule: 'crit' | 'digest' | 'cal' }
 
 export type AutomationResult = { ok: boolean; message: string }

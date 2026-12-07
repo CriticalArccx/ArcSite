@@ -67,6 +67,8 @@ type Ctx = {
   /** lower-cased email → name, and lower-cased name → email, for ArcSite authorized users */
   usersByEmail: Map<string, string>
   usersByName: Map<string, string>
+  /** lower-cased email → that user's allowed_projects (null = every project) */
+  usersAccess: Map<string, string[] | null>
   internalDomains: string[]
 }
 
@@ -76,23 +78,25 @@ async function loadCtx(admin: SupabaseClient, projectKey: string, runBy: string,
     admin.from('arcapp_prearc_tasks').select('task_id, status, assignee, auto_off, proof_required, proof_type, proof_label').eq('project_key', projectKey),
     admin.from('arcapp_prearc_entries').select('id, task_id, kind, body, link, code, author, created_at').eq('project_key', projectKey).order('created_at'),
     admin.from('arcapp_prearc_runs').select('id, task_id, rule, service, outcome, summary, recipients, detail, run_by, created_at').eq('project_key', projectKey).order('created_at', { ascending: false }).limit(300),
-    admin.from('arcapp_authorized_users').select('email, name'),
+    admin.from('arcapp_authorized_users').select('email, name, allowed_projects'),
   ])
   const err = st.error || tk.error || en.error || rn.error || us.error
   if (err) throw new Error(err.message)
   const s = rowsToState((st.data ?? []) as StateRow[], (tk.data ?? []) as TaskRow[], (en.data ?? []) as EntryRow[], (rn.data ?? []) as RunRow[])
   const usersByEmail = new Map<string, string>()
   const usersByName = new Map<string, string>()
-  ;((us.data ?? []) as Array<{ email: string; name: string | null }>).forEach((u) => {
+  const usersAccess = new Map<string, string[] | null>()
+  ;((us.data ?? []) as Array<{ email: string; name: string | null; allowed_projects: string[] | null }>).forEach((u) => {
     if (!u.email) return
     usersByEmail.set(u.email.toLowerCase(), u.name || u.email)
+    usersAccess.set(u.email.toLowerCase(), Array.isArray(u.allowed_projects) ? u.allowed_projects : null)
     if (u.name) usersByName.set(u.name.toLowerCase(), u.email)
   })
   const internalDomains = (Deno.env.get('PREARC_INTERNAL_DOMAINS') || 'criticalarccx.com')
     .split(',')
     .map((x) => x.trim().toLowerCase())
     .filter(Boolean)
-  return { admin, projectKey, runBy, appUrl, s, m: buildModel(s), usersByEmail, usersByName, internalDomains }
+  return { admin, projectKey, runBy, appUrl, s, m: buildModel(s), usersByEmail, usersByName, usersAccess, internalDomains }
 }
 
 /** Resolves people to email addresses. Internal people must be ArcSite users or on an allowed
@@ -111,6 +115,97 @@ function resolve(ctx: Ctx, people: Member[], allowExternal = false): { emails: s
   })
   return { emails, missing }
 }
+// ---------------------------------------------------------------------------------------------
+// ArcSite access for the people named on the Pre-Arc team
+// ---------------------------------------------------------------------------------------------
+
+type AccessResult = { added: string[]; extended: string[]; already: string[]; refused: string[] }
+
+/**
+ * Makes sure each person can sign in to ArcSite and open this project:
+ *  - not on the ArcSite roster yet: added as an editor for this project only, but only when the
+ *    address is on an internal domain (PREARC_INTERNAL_DOMAINS), so naming an outside address
+ *    on the Pre-Arc screen never lets that person in;
+ *  - on the roster but limited to other projects: this project is added to their list;
+ *  - on the roster for every project, or already for this one: left alone.
+ * Never changes anyone's role and never removes access.
+ */
+async function grantAccess(ctx: Ctx, people: Member[]): Promise<AccessResult> {
+  const out: AccessResult = { added: [], extended: [], already: [], refused: [] }
+  const seen = new Set<string>()
+  for (const p of people) {
+    let e = (p.email || '').trim()
+    if (!e) e = ctx.usersByName.get(p.name.trim().toLowerCase()) || ''
+    const lower = e.toLowerCase()
+    if (!EMAIL_OK.test(e)) {
+      out.refused.push(`${p.name} (no email address)`)
+      continue
+    }
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    if (ctx.usersAccess.has(lower)) {
+      const allowed = ctx.usersAccess.get(lower) ?? null
+      if (allowed === null || allowed.indexOf(ctx.projectKey) >= 0) {
+        out.already.push(lower)
+        continue
+      }
+      const next = allowed.concat([ctx.projectKey])
+      const { error } = await ctx.admin.from('arcapp_authorized_users').update({ allowed_projects: next }).ilike('email', lower)
+      if (error) out.refused.push(`${lower} (${error.message})`)
+      else {
+        ctx.usersAccess.set(lower, next)
+        out.extended.push(lower)
+      }
+      continue
+    }
+    if (!ctx.internalDomains.some((d) => lower.endsWith('@' + d))) {
+      out.refused.push(`${lower} (not a ${ctx.internalDomains.join(' / ')} address; an ArcSite admin can add them in Settings)`)
+      continue
+    }
+    const name = p.name.trim() && p.name.trim().toLowerCase() !== lower ? p.name.trim() : ''
+    const { error } = await ctx.admin
+      .from('arcapp_authorized_users')
+      .insert({ email: lower, name, role: 'editor', allowed_projects: [ctx.projectKey], added_by: `Pre-Arc (${ctx.runBy})` })
+    if (error) out.refused.push(`${lower} (${error.message})`)
+    else {
+      ctx.usersAccess.set(lower, [ctx.projectKey])
+      ctx.usersByEmail.set(lower, name || lower)
+      if (name) ctx.usersByName.set(name.toLowerCase(), lower)
+      out.added.push(lower)
+    }
+  }
+  return out
+}
+
+function accessRun(ctx: Ctx, r: AccessResult): RunResult {
+  const changed = r.added.length + r.extended.length
+  const parts = [
+    r.added.length ? `Added to ArcSite: ${r.added.join(', ')}.` : '',
+    r.extended.length ? `Given access to ${ctx.projectKey}: ${r.extended.join(', ')}.` : '',
+    r.already.length ? `Already had access: ${r.already.join(', ')}.` : '',
+    r.refused.length ? `No access given: ${r.refused.join('; ')}.` : '',
+  ].filter(Boolean)
+  if (!changed && !r.refused.length) return { outcome: 'skipped', summary: r.already.length ? 'Everyone named already has ArcSite access.' : 'Nobody to give ArcSite access to.', detail: parts.join(' ') }
+  return {
+    outcome: r.refused.length && !changed ? 'failed' : 'sent',
+    summary: changed ? `ArcSite access given to ${changed === 1 ? '1 person' : changed + ' people'}.` : 'ArcSite access not given.',
+    recipients: r.added.concat(r.extended).join(', '),
+    detail: parts.join(' '),
+  }
+}
+
+/** Grants access and logs it on the Activity list as an "ArcSite" run. */
+async function runAccess(ctx: Ctx, people: Member[]): Promise<RunResult> {
+  let r: RunResult
+  try {
+    r = accessRun(ctx, await grantAccess(ctx, people))
+  } catch (e) {
+    r = { outcome: 'failed', summary: 'ArcSite access not given.', detail: e instanceof Error ? e.message : String(e) }
+  }
+  if (r.outcome !== 'skipped') await record(ctx, null, 'access', 'ArcSite', r)
+  return r
+}
+
 const missingNote = (missing: string[]) => (missing.length ? `No usable email address for: ${missing.join(', ')}.` : '')
 
 // ---------------------------------------------------------------------------------------------
@@ -189,6 +284,8 @@ async function runTask(ctx: Ctx, d: Item): Promise<RunResult> {
       subject = `${label}: CxAlloy project access`
       body = page(subject, [`You're on the initial site team for ${projectKey}. The project has been set up in CxAlloy and you're being invited to it.`, pr?.link ? `Project: ${pr.link}` : 'Watch for the CxAlloy invitation email to set your password.'], undefined, footer)
     } else if (/^Invite initial users to ArcSite/i.test(d.id)) {
+      // Give the initial site team access before telling them to sign in.
+      await runAccess(ctx, a.audience.to)
       subject = `${label}: sign in to ArcSite`
       body = page(subject, [`You're on the initial site team for ${projectKey}. ArcSite is ready for the project.`, ctx.appUrl ? `Sign in with your Google account at ${ctx.appUrl}` : 'Sign in to ArcSite with your Google account.', "If ArcSite says you aren't authorized, ask the project's ArcSite admin to add you."], undefined, footer)
     } else if (ext) {
@@ -527,8 +624,24 @@ Deno.serve(async (req) => {
   }
 
   if (body.action === 'welcome') {
-    const r = await runStd(ctx, 'welcome', () => welcome(ctx, String(body.group ?? ''), String(body.name ?? '')))
-    return json({ ok: r.outcome === 'sent', message: msg(r) })
+    // Someone was added to a group: give them ArcSite access for this project first, then send the
+    // welcome email (if that automation is on). External contacts get neither.
+    const group = String(body.group ?? '')
+    const name = String(body.name ?? '')
+    const p = m.ppl(group).find((x) => x.name === name)
+    const acc = p && group !== EXT ? await runAccess(ctx, [p]) : null
+    const r = ctx.s.stdOff.welcome ? null : await runStd(ctx, 'welcome', () => welcome(ctx, group, name))
+    const parts = [acc && acc.outcome !== 'skipped' ? msg(acc) : '', r ? msg(r) : ''].filter(Boolean)
+    return json({ ok: (!acc || acc.outcome !== 'failed') && (!r || r.outcome !== 'failed'), message: parts.join(' ') || 'Saved.' })
+  }
+
+  if (body.action === 'access') {
+    // "Check ArcSite access" on the team list: everyone in the working groups (not the External
+    // contacts) plus the initial site team.
+    const team = m.roleKeys.filter((w) => w !== EXT).flatMap((w) => m.ppl(w))
+    const initial = m.allTasks.filter((d) => /^Invite initial users to ArcSite/i.test(d.id)).flatMap((d) => m.autoOf(d)?.audience.to ?? [])
+    const r = await runAccess(ctx, team.concat(initial))
+    return json({ ok: r.outcome !== 'failed', message: msg(r) })
   }
 
   if (body.action === 'std') {

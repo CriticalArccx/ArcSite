@@ -1491,12 +1491,28 @@ written only by the Edge Function), with RLS and realtime. Until it is run the s
 2. `supabase functions deploy prearc-automations` (keeps JWT verification on). It uses the same
    `ARCLAB_MAILER_URL` / `ARCLAB_MAILER_SECRET` secrets as `seal-decision-email`. Optional secrets:
    `ARCSITE_URL` (the app's address for links in emails; defaults to the caller's origin),
-   `PREARC_INTERNAL_DOMAINS` (comma-separated domains internal recipients may use; default
-   `criticalarccx.com`), `PREARC_CRON_SECRET` (only for the schedule in step 4).
+   `PREARC_INTERNAL_DOMAINS` (comma-separated domains internal recipients may use, and that
+   Pre-Arc may add to ArcSite; default `criticalarccx.com`), `PREARC_CRON_SECRET` (only for the
+   schedule in step 4).
 3. In Pre-Arc → Automations → Project Drive, paste the project's Drive folder (shared with
    arclab@ as an editor) and, optionally, the Right the First Time template sheet.
 4. Optional schedule: the end of `supabase/prearc.sql` has commented `pg_cron` jobs for the
    Monday weekly digest and the critical-path alerts.
+
+**ArcSite access for the Pre-Arc team.** Adding someone to a group in Pre-Arc → Team (not the
+External contacts), the "Invite initial users to ArcSite" task, and the **Check ArcSite access**
+button on the team list all make sure those people can sign in and open the project. The Edge
+Function writes `arcapp_authorized_users` with the service role:
+
+- someone not on the roster is added as an **editor** for this project only
+  (`allowed_projects = [project]`), but only if their address is on a `PREARC_INTERNAL_DOMAINS`
+  domain. Anyone else must be added by an admin in Settings;
+- someone on the roster but limited to other projects gets this project added to their list;
+- someone with access to every project (`allowed_projects` null) or to this one is left alone.
+
+Roles are never changed and access is never removed; taking someone off a Pre-Arc group does not
+remove their ArcSite access. Each grant is logged under Automations → Activity as an "ArcSite" run.
+A person added by name only, with no email, can't be given access.
 
 `supabase/functions/prearc-automations/core.ts` is a verbatim copy of
 `src/pages/arcapp/prearc/core.ts` (the function needs the same rules). After changing the original,
