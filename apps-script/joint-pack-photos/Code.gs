@@ -6,24 +6,29 @@
  * settings.
  *
  * Photos are saved in Google Drive under the project's Joint Pack Photos folder (the folder ID in
- * the same module settings), with one folder per joint pack:
+ * the same module settings), with one folder per asset holding all of that asset's joint pack
+ * photos:
  *
  *   Joint Pack Photos/
- *     Building A - SWGR-1A - 3/
- *       Building A - SWGR-1A - 3 - Top.jpg
- *       Building A - SWGR-1A - 3 - Side.jpg
- *       Building A - SWGR-1A - 3 - Bottom.jpg
+ *     SWGR-1A/
+ *       Building A - SWGR-1A - 1 - Top.jpg
+ *       Building A - SWGR-1A - 1 - Side.jpg
+ *       Building A - SWGR-1A - 1 - Bottom.jpg
+ *       Building A - SWGR-1A - 2 - Top.jpg
+ *       ...
  *
- * The folder is named "Building - Asset - Joint Pack #", the same as the start of each photo's
- * file name, and is created the first time a photo for that joint pack is saved.
+ * The folder is named after the asset and is created the first time a photo for that asset is
+ * saved. Each photo's file name still starts "Building - Asset - Joint Pack #".
  *
  * Updating the deployed script:
  *   1. Paste this whole file over Code.gs and save.
  *   2. Deploy > Manage deployments > edit (pencil) the existing deployment > Version: New version >
  *      Deploy. This keeps the same /exec URL, so nothing changes in ArcSite.
  *   3. Once only: select moveExistingJointPackPhotos in the toolbar and click Run. It moves the
- *      photos already logged in the sheet into their joint pack folders. Moving a Drive file
- *      keeps its link, so the links in the sheet keep working. It is safe to run again.
+ *      photos already logged in the sheet into their asset folders (including any in the
+ *      per-joint-pack folders an earlier version of this script made, which it then removes once
+ *      empty). Moving a Drive file keeps its link, so the links in the sheet keep working. It is
+ *      safe to run again.
  *
  * Expects two tabs on this spreadsheet:
  *   "Joint Packs": columns Building, Asset, Joint Pack #, Top, Side, Bottom
@@ -87,7 +92,7 @@ function getJointPackData() {
 
 /**
  * body: { building, asset, jointPackNumber, folderId, photos: [{ side: 'Top'|'Side'|'Bottom', base64 }] }
- * Saves each photo in the joint pack's own folder (named "Building - Asset - Joint Pack # - Side.jpg"),
+ * Saves each photo in the asset's folder (named "Building - Asset - Joint Pack # - Side.jpg"),
  * writes its view URL into the matching Top/Side/Bottom cell, and appends a new row first if this
  * Building/Asset/Joint Pack # combination isn't in the sheet yet. Retaking a side replaces that
  * side's earlier photo in the folder (the old file goes to the Drive trash).
@@ -111,7 +116,7 @@ function logPhotos(body) {
   }
 
   const groupName = jointPackGroupName(building, asset, jpNumber);
-  const groupFolder = getOrCreateSubfolder(photosFolder, groupName);
+  const groupFolder = getOrCreateSubfolder(photosFolder, assetFolderName(asset));
 
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOINT_PACK_SHEET_NAME);
   let rowIndex = findRow(sheet, building, asset, jpNumber);
@@ -149,6 +154,11 @@ function jointPackGroupName(building, asset, jpNumber) {
     .replace(/[\\/:*?"<>|]/g, '-');
 }
 
+/** The asset's folder name, with characters Drive names shouldn't contain replaced. */
+function assetFolderName(asset) {
+  return String(asset || '').trim().replace(/[\\/:*?"<>|]/g, '-');
+}
+
 /**
  * The named folder inside `parent`, created if it doesn't exist yet. A script lock stops two
  * uploads for the same joint pack at the same moment from creating two folders with one name.
@@ -166,9 +176,11 @@ function getOrCreateSubfolder(parent, name) {
 
 /**
  * One-time tidy-up. Goes through every photo link in the "Joint Packs" tab and moves each photo
- * that isn't already in its joint pack folder into one, created next to where the photo is now
- * (inside the Joint Pack Photos folder). Links stay the same. Safe to run again: photos already
- * in the right folder are left alone. Results show in View > Logs (or Execution log).
+ * that isn't already in its asset folder into one, inside the Joint Pack Photos folder. A photo in
+ * a per-joint-pack folder ("Building - Asset - Joint Pack #", from an earlier version of this
+ * script) moves up into the asset folder beside it, and that folder is trashed once it's empty.
+ * Links stay the same. Safe to run again: photos already in the right folder are left alone.
+ * Results show in View > Logs (or Execution log).
  */
 function moveExistingJointPackPhotos() {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOINT_PACK_SHEET_NAME);
@@ -176,11 +188,13 @@ function moveExistingJointPackPhotos() {
   let moved = 0;
   let alreadyFiled = 0;
   const problems = [];
+  const emptied = {};
 
   for (let i = 1; i < values.length; i++) {
     const [building, asset, jpNumber] = values[i];
     if (!building || !asset || !jpNumber) continue;
     const groupName = jointPackGroupName(building, asset, jpNumber);
+    const assetName = assetFolderName(asset);
 
     Object.keys(SIDE_COLUMNS).forEach((side) => {
       const url = String(values[i][SIDE_COLUMNS[side] - 1] || '').trim();
@@ -198,11 +212,18 @@ function moveExistingJointPackPhotos() {
           return;
         }
         const current = parents.next();
-        if (current.getName() === groupName) {
+        if (current.getName() === assetName) {
           alreadyFiled++;
           return;
         }
-        file.moveTo(getOrCreateSubfolder(current, groupName));
+        // In an old per-joint-pack folder: the Joint Pack Photos folder is the one above it.
+        let root = current;
+        if (current.getName() === groupName) {
+          const up = current.getParents();
+          if (up.hasNext()) root = up.next();
+          emptied[current.getId()] = current;
+        }
+        file.moveTo(getOrCreateSubfolder(root, assetName));
         moved++;
       } catch (err) {
         problems.push('Row ' + (i + 1) + ' ' + side + ': ' + (err && err.message ? err.message : err));
@@ -210,7 +231,16 @@ function moveExistingJointPackPhotos() {
     });
   }
 
-  Logger.log('Moved ' + moved + ' photo(s) into joint pack folders. ' + alreadyFiled + ' were already filed.');
+  let removed = 0;
+  Object.keys(emptied).forEach((id) => {
+    const f = emptied[id];
+    if (!f.getFiles().hasNext() && !f.getFolders().hasNext()) {
+      f.setTrashed(true);
+      removed++;
+    }
+  });
+
+  Logger.log('Moved ' + moved + ' photo(s) into asset folders. ' + alreadyFiled + ' were already filed. Removed ' + removed + ' empty joint pack folder(s).');
   if (problems.length) Logger.log('Could not move:\n' + problems.join('\n'));
 }
 
