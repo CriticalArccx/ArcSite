@@ -790,9 +790,9 @@ export function useSaveEquipmentTrackerSettings() {
 // its own script and its own URL, stored in arcapp_settings (not launchpad_projects — that row's
 // google_script_url is CxAlloy's and shared with LaunchPad; this one is ArcSite-only). Photos
 // themselves upload straight to Drive from that same script (DriveApp, running as the script's
-// owner) into whatever folder ID is set on the Settings page, so no separate Drive connection is
-// needed — see JointPackPhotoScript.gs (given to the user to deploy; not committed to this repo,
-// same as CxAlloy's script isn't) for the doGet/doPost implementation.
+// owner) under whatever folder ID is set in the Joint Packs module settings, one subfolder per
+// joint pack ("Building - Asset - Joint Pack #"), so no separate Drive connection is needed. The
+// script is apps-script/joint-pack-photos/Code.gs.
 // ---------------------------------------------------------------------------
 
 async function getJointPackScriptUrl(): Promise<string> {

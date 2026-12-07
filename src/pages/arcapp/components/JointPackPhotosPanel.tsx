@@ -192,7 +192,7 @@ export default function JointPackPhotosPanel() {
         <Seg label="View" options={VIEWS} value={view} onChange={setView} />
         <span className="muted">
           {state === 'ready' ? `${totals.packs} joint pack${totals.packs === 1 ? '' : 's'} · ${totals.sidesOutstanding} side${totals.sidesOutstanding === 1 ? '' : 's'} outstanding · ` : ''}
-          Saved as Building - Asset - Joint Pack # - Side.jpg
+          Saved in Drive in one folder per joint pack: Joint Pack Photos / Building - Asset - Joint Pack #
         </span>
       </div>
 
