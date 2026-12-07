@@ -6,15 +6,32 @@ import type { PreArcProps } from './shared'
 
 /** "Team members by group": a people picker per group (ArcSite's authorized users, or a name as
  * typed), and email-only contacts for the External team. */
+/** Shown in the help text; the server's PREARC_INTERNAL_DOMAINS decides (criticalarccx.com by default). */
+const INTERNAL_HINT = '@criticalarccx.com'
+
 export default function TeamGroups(props: PreArcProps) {
-  const { m } = props
+  const { m, store } = props
   return (
     <section className="surface stack" aria-labelledby="pa-team-h">
-      <div className="stack-s">
-        <h2 id="pa-team-h" className="h2">
-          Team members by group
-        </h2>
-        <span className="muted">Tasks owned by a group go to the people listed here.</span>
+      <div className="between" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'flex-start' }}>
+        <div className="stack-s">
+          <h2 id="pa-team-h" className="h2">
+            Team members by group
+          </h2>
+          <span className="muted">
+            Tasks owned by a group go to the people listed here. Everyone added to a group (not External contacts) is given ArcSite access to this project. New people need a{' '}
+            {INTERNAL_HINT} email address; anyone else is added by an ArcSite admin in Settings.
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn btn-outline"
+          disabled={!!store.busy}
+          title="Give everyone in the groups and the initial site team access to this project, and list anyone who couldn't be added"
+          onClick={() => void store.runAutomation({ action: 'access' }, 'access')}
+        >
+          Check ArcSite access
+        </button>
       </div>
       {m.roleKeys.map((w, i) => (
         <Group key={w} {...props} w={w} idx={i} />
@@ -41,9 +58,10 @@ function Group({ store, m, directory, w, idx }: PreArcProps & { w: string; idx: 
       setDraft('')
       return
     }
-    // "Welcome email" always-on automation, sent once the new member is saved (the server reads
-    // the group from the database and only emails someone with an address on file).
-    const welcome = !contact && person.email && !store.state.stdOff.welcome ? () => void store.runAutomation({ action: 'welcome', group: w, name }, 'welcome') : undefined
+    // Once the new member is saved, the server gives them ArcSite access to this project and sends
+    // the "Welcome email" (if that automation is on). It reads the group from the database, so it
+    // runs after the save. External contacts get neither.
+    const welcome = !contact && person.email ? () => void store.runAutomation({ action: 'welcome', group: w, name }, 'welcome') : undefined
     store.setMembers(w, people.concat([person.email ? { name, email: person.email } : { name }]), welcome)
     setDraft('')
     setOpen(false)
@@ -89,7 +107,7 @@ function Group({ store, m, directory, w, idx }: PreArcProps & { w: string; idx: 
       </span>
       <div className="row" style={{ gap: 6 }}>
         {people.map((p) => (
-          <span key={p.name} className="chip" title={p.email || 'No email on file'}>
+          <span key={p.name} className="chip" title={p.email || (contact ? 'No email on file' : 'No email on file, so this person cannot be given ArcSite access')}>
             {p.name}{' '}
             <button type="button" className="mini-btn" style={{ padding: '0 6px', minHeight: 20 }} aria-label={'Remove ' + p.name + ' from ' + label} onClick={() => remove(p)}>
               ×
