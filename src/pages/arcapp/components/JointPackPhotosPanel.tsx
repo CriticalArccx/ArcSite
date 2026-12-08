@@ -12,6 +12,7 @@ import ModuleSettingsSection from './ModuleSettingsSection'
 import { Field } from './SettingsControls'
 import FilterButtonGroup, { ALL, toggleFilterValue } from './FilterButtonGroup'
 import AssetPicker from './AssetPicker'
+import GoogleDriveConnect from './GoogleDriveConnect'
 import { GBoard, GCards } from './siteLoggingUi'
 import type { GCol, GItem } from './siteLoggingUi'
 import './siteLogging.css'
@@ -195,6 +196,8 @@ export default function JointPackPhotosPanel() {
           Saved in Drive in one folder per asset: Joint Pack Photos / Asset
         </span>
       </div>
+
+      <GoogleDriveConnect />
 
       {!hasFolder && (
         <Notice warn>
@@ -541,8 +544,10 @@ function JointPackRowItem({
     setError('')
     try {
       const photos = entries.map(([side, dataUrl]) => ({ side, dataUrl }))
-      await logFn.trigger({ building, asset, jointPackNumber: row.jointPackNumber, photos }).result
+      const r = await logFn.trigger({ building, asset, jointPackNumber: row.jointPackNumber, photos }).result
       setPending({})
+      // Saved; anything else worth knowing (e.g. why it went through the shared account).
+      if (r.notes.length) setError(r.notes.join(' '))
       onLogged()
     } catch (err) {
       setError('Failed to save: ' + (err instanceof Error ? err.message : String(err)))
@@ -751,13 +756,17 @@ function JointPackCamera({
     setError('')
     setSavedMsg('')
     let saved = 0
+    let asUser = 0
+    const notes = new Set<string>()
     const failures: string[] = []
     for (const [key, sides] of queuedPacks) {
       const [a, n] = key.split('::')
       const photos = (Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, dataUrl]) => ({ side: s, dataUrl }))
       try {
-        await logFn.trigger({ building: buildingFor(a), asset: a, jointPackNumber: n, photos }).result
+        const r = await logFn.trigger({ building: buildingFor(a), asset: a, jointPackNumber: n, photos }).result
         saved += photos.length
+        if (r.asUser) asUser += photos.length
+        r.notes.forEach((x) => notes.add(x))
         setQueue((p) => {
           const next = { ...p }
           delete next[key]
@@ -769,7 +778,8 @@ function JointPackCamera({
     }
     setSaving(false)
     if (saved) {
-      setSavedMsg(`Saved ${saved} photo${saved === 1 ? '' : 's'} to Drive.`)
+      const how = asUser === saved ? ' under your name' : asUser === 0 ? ' through the shared ArcSite account' : ''
+      setSavedMsg(`Saved ${saved} photo${saved === 1 ? '' : 's'} to Drive${how}.${notes.size ? ' ' + Array.from(notes).join(' ') : ''}`)
       onLogged()
     }
     if (failures.length) setError('Some photos weren’t saved (they’re still queued): ' + failures.join('; '))

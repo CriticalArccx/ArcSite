@@ -788,11 +788,13 @@ export function useSaveEquipmentTrackerSettings() {
 // Joint Pack Photos — read from the "Joint Pack Photo - STY4A" Google Sheet (tabs: "Joint Packs",
 // "Settings") via its own Apps Script web app — a separate spreadsheet from CxAlloy's, so it has
 // its own script and its own URL, stored in arcapp_settings (not launchpad_projects — that row's
-// google_script_url is CxAlloy's and shared with LaunchPad; this one is ArcSite-only). Photos
-// themselves upload straight to Drive from that same script (DriveApp, running as the script's
-// owner) under whatever folder ID is set in the Joint Packs module settings, one subfolder per
-// joint pack ("Building - Asset - Joint Pack #"), so no separate Drive connection is needed. The
-// script is apps-script/joint-pack-photos/Code.gs.
+// google_script_url is CxAlloy's and shared with LaunchPad; this one is ArcSite-only). The script
+// is apps-script/joint-pack-photos/Code.gs. Photos go under the folder ID set in the Joint Packs
+// module settings, one subfolder per asset. Who uploads them (ARC-638):
+// - someone who has connected Google Drive: the google-drive Edge Function uploads with their own
+//   Google account, so Drive's history shows their name; the script then only records the links;
+// - anyone else (or if that upload can't be done): the script uploads as its owner and puts the
+//   person's name in each file's description. Both write "Logged by" in the sheet.
 // ---------------------------------------------------------------------------
 
 async function getJointPackScriptUrl(): Promise<string> {
@@ -854,6 +856,13 @@ export function useGetJointPackData() {
 }
 
 export type JointPackSide = 'Top' | 'Side' | 'Bottom'
+export type JointPackLogResult = {
+  results: Array<{ side: string; url: string }>
+  /** true when the photos were uploaded with the person's own Google account */
+  asUser: boolean
+  /** anything worth telling the person, e.g. why their own account couldn't be used */
+  notes: string[]
+}
 export type LogJointPackPhotosParams = {
   building: string
   asset: string
@@ -861,35 +870,69 @@ export type LogJointPackPhotosParams = {
   /** dataUrl = a `data:image/jpeg;base64,...` string (see compressImageFile in utils.ts). */
   photos: Array<{ side: JointPackSide; dataUrl: string }>
 }
-async function logJointPackPhotos(params: LogJointPackPhotosParams): Promise<{ results: Array<{ side: string; url: string }> }> {
+async function logJointPackPhotos(params: LogJointPackPhotosParams): Promise<JointPackLogResult> {
   try {
     return await sendJointPackPhotos(params)
   } finally {
     invalidateRequests('jointpack-data')
   }
 }
-async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<{ results: Array<{ side: string; url: string }> }> {
-  const { jointPackPhotosFolder: folderId } = await getSettings()
-  if (!folderId.trim()) throw new Error('Set a Google Drive destination folder in Settings before logging Joint Pack photos.')
+/** "Name (email)" of the signed-in person, for the sheet's "Logged by" column. */
+async function currentLoggedBy(): Promise<string> {
+  const { data } = await supabase.auth.getSession()
+  const user = data.session?.user
+  if (!user?.email) return ''
+  const meta = (user.user_metadata ?? {}) as { full_name?: string; name?: string }
+  const name = String(meta.full_name || meta.name || '').trim()
+  return name ? `${name} (${user.email})` : user.email
+}
+
+async function postJointPackScript(body: Record<string, unknown>): Promise<{ results: Array<{ side: string; url: string }> }> {
   const scriptUrl = await getJointPackScriptUrl()
   const res = await fetch(scriptUrl, {
     method: 'POST',
     // text/plain avoids a CORS preflight (Apps Script web apps don't answer OPTIONS) — the script
     // still JSON.parses e.postData.contents regardless of the declared content type.
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
-      action: 'logPhotos',
-      building: params.building,
-      asset: params.asset,
-      jointPackNumber: params.jointPackNumber,
-      folderId: folderId.trim(),
-      photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
-    }),
+    body: JSON.stringify(body),
   })
   if (!res.ok) throw new Error(`Photo upload failed (HTTP ${res.status})`)
   const json = (await res.json()) as { status?: string; error?: string; results?: Array<{ side: string; url: string }> }
   if (json.status === 'error') throw new Error(json.error || 'Photo upload failed')
   return { results: json.results ?? [] }
+}
+
+async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<JointPackLogResult> {
+  const { jointPackPhotosFolder: folderId } = await getSettings()
+  if (!folderId.trim()) throw new Error('Set a Google Drive destination folder in Settings before logging Joint Pack photos.')
+  const loggedBy = await currentLoggedBy()
+  const pack = { building: params.building, asset: params.asset, jointPackNumber: params.jointPackNumber, loggedBy }
+
+  // 1. With the person's own Google account, if they've connected Google Drive.
+  const notes: string[] = []
+  const own = await invokeGoogleDrive<{ results: Array<{ side: string; url: string }>; notes?: string[] }>({
+    action: 'upload',
+    folderId: folderId.trim(),
+    ...pack,
+    photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
+  }).catch((e: GoogleDriveError) => e)
+  if (!(own instanceof Error)) {
+    // The photos are in Drive; the sheet still needs the links.
+    await postJointPackScript({ action: 'recordPhotos', ...pack, photos: own.results })
+    return { results: own.results, asUser: true, notes: own.notes ?? [] }
+  }
+  // Not connected (or the function isn't deployed): the usual case, nothing to say.
+  if (own.code !== 'not_connected' && own.code !== 'unavailable') notes.push(`${own.message} Saved through the shared ArcSite account instead.`)
+  else if (own.code === 'not_connected' && own.message !== 'Connect Google Drive first.') notes.push(`${own.message} Saved through the shared ArcSite account instead.`)
+
+  // 2. Through the Apps Script, as its owner, with the person's name on the files.
+  const viaScript = await postJointPackScript({
+    action: 'logPhotos',
+    ...pack,
+    folderId: folderId.trim(),
+    photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
+  })
+  return { results: viaScript.results, asUser: false, notes }
 }
 export function useLogJointPackPhotos() {
   return useApiFn(logJointPackPhotos)
@@ -2598,6 +2641,50 @@ async function deleteTask(params: { id: string }): Promise<{ id: string }> {
 }
 export function useDeleteTask() {
   return useApiFn(deleteTask)
+}
+
+// ---------------------------------------------------------------------------
+// Google Drive connection (ARC-638) — the `google-drive` Edge Function holds each person's Google
+// token server-side and uploads their Joint Pack photos with it. See that file's header.
+// ---------------------------------------------------------------------------
+
+export type GoogleDriveStatus = { configured: boolean; connected: boolean; googleEmail: string | null; lastError: string | null }
+
+/** code: 'not_connected' | 'no_folder_access' from the function; 'unavailable' when the function
+ * isn't deployed or can't be reached. */
+class GoogleDriveError extends Error {
+  constructor(
+    message: string,
+    public code: string,
+  ) {
+    super(message)
+  }
+}
+
+async function invokeGoogleDrive<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('google-drive', { body })
+  if (error) {
+    const ctx = (error as { context?: Response }).context
+    const detail = ctx && typeof ctx.json === 'function' ? await ctx.json().catch(() => null) : null
+    const status = ctx && typeof ctx.status === 'number' ? ctx.status : 0
+    const code = detail?.code || (!detail || status === 404 ? 'unavailable' : 'error')
+    throw new GoogleDriveError(detail?.error || error.message || 'Google Drive is unavailable.', code)
+  }
+  return data as T
+}
+
+export function getGoogleDriveStatus(): Promise<GoogleDriveStatus> {
+  return invokeGoogleDrive<GoogleDriveStatus>({ action: 'status' })
+}
+
+/** Sends the browser to Google's consent screen; Google returns to /jointpacks?gdrive=connected|error. */
+export async function connectGoogleDrive(): Promise<void> {
+  const { url } = await invokeGoogleDrive<{ url: string }>({ action: 'connect', returnTo: window.location.origin })
+  window.location.assign(url)
+}
+
+export async function disconnectGoogleDrive(): Promise<void> {
+  await invokeGoogleDrive({ action: 'disconnect' })
 }
 
 // ---------------------------------------------------------------------------
