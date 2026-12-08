@@ -2,9 +2,55 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import type { User as SupabaseUser } from '@supabase/supabase-js'
 import { supabase } from './supabaseClient'
 import type { UserRole } from './api'
-import { storeGoogleDriveFromSignIn } from './api'
+import { getGoogleDriveStatus, storeGoogleDriveFromSignIn } from './api'
 import { CURRENT_PROJECT, PROJECTS, isProjectKey, setCurrentProject } from './project'
 import type { ProjectKey } from './project'
+
+/**
+ * Google sign-in options. ARC-640: ask for Google Drive too, so Joint Pack photos can be created by
+ * the person's own Google account. Offline access makes Google return a refresh token, but only
+ * the first time an account approves; `prompt: 'consent'` asks again so it returns a new one.
+ */
+function googleSignInOptions(extra: Record<string, string> = {}) {
+  return {
+    redirectTo: window.location.origin,
+    scopes: 'https://www.googleapis.com/auth/drive',
+    queryParams: { access_type: 'offline', include_granted_scopes: 'true', ...extra },
+  }
+}
+
+/** localStorage key prefix: when we last sent this account back to Google to re-approve Drive. */
+const DRIVE_REAPPROVE_KEY = 'arcsite-drive-reapprove:'
+const DRIVE_REAPPROVE_EVERY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * ARC-643: a Google sign-in that gave no usable Drive access (Google sends the refresh token only
+ * on an account's first approval, so one lost earlier never comes back, or Drive was unticked).
+ * If nothing is stored for this person, send them back to Google once with the consent screen.
+ * At most once a day per account, so choosing not to allow Drive doesn't loop. Does nothing for
+ * people who aren't on the roster (the status call is refused) or before Drive is set up.
+ */
+async function reapproveDriveIfMissing(email: string): Promise<void> {
+  const key = DRIVE_REAPPROVE_KEY + email.toLowerCase()
+  try {
+    if (Date.now() - Number(localStorage.getItem(key) || 0) < DRIVE_REAPPROVE_EVERY_MS) return
+  } catch {
+    return
+  }
+  let status: { configured: boolean; connected: boolean }
+  try {
+    status = await getGoogleDriveStatus()
+  } catch {
+    return
+  }
+  if (!status.configured || status.connected) return
+  try {
+    localStorage.setItem(key, String(Date.now()))
+  } catch {
+    return
+  }
+  await supabase.auth.signInWithOAuth({ provider: 'google', options: googleSignInOptions({ prompt: 'consent', login_hint: email }) })
+}
 
 /** Set once per browser session (sessionStorage, not localStorage — cleared when the tab/browser
  * closes, not just on sign-out) after someone confirms which project to work in via
@@ -193,8 +239,17 @@ export function useCurrentUser(): {
       // SIGNED_IN, so look at any event that carries Google's tokens. Each refresh token is only
       // sent once per tab. Best effort: saving joint pack photos retries this itself
       // (sendJointPackPhotos in api.ts) and shows the reason if it still fails.
-      if (session?.provider_token && session.provider_refresh_token && event !== 'SIGNED_OUT') {
-        void storeGoogleDriveFromSignIn(session.provider_token, session.provider_refresh_token).catch(() => {})
+      const email = session?.user?.email
+      if (session?.provider_token && email && event !== 'SIGNED_OUT') {
+        if (session.provider_refresh_token) {
+          void storeGoogleDriveFromSignIn(session.provider_token, session.provider_refresh_token).catch((e: unknown) => {
+            // Drive wasn't allowed on Google's screen: ask once more (ARC-643).
+            if ((e as { code?: string })?.code === 'not_connected') void reapproveDriveIfMissing(email)
+          })
+        } else {
+          // Google sent no refresh token (this account approved before): ARC-643.
+          void reapproveDriveIfMissing(email)
+        }
       }
     })
 
@@ -228,17 +283,7 @@ export function useCurrentUser(): {
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null)
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: window.location.origin,
-        // ARC-640: ask for Google Drive at sign-in too, so Joint Pack photos can be created by the
-        // person's own Google account without a separate "Connect Google Drive" step. Offline
-        // access makes Google return a refresh token the first time someone approves it.
-        scopes: 'https://www.googleapis.com/auth/drive',
-        queryParams: { access_type: 'offline', include_granted_scopes: 'true' },
-      },
-    })
+    const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: googleSignInOptions() })
     return { error: error?.message ?? null }
   }, [])
 
