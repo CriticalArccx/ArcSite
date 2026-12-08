@@ -34,7 +34,7 @@ exists in your database untouched, in case something else reads it.
 ## Project switcher — STY4 / SAN-NT1B / RSE1A
 
 ArcSite now supports more than one LaunchPad project. Click the site pill in the top-right (next to
-Sign In) to pick between **STY4** (Phoenix DC3), **SAN-NT1B**, and **RSE1A** — the choice is saved
+Sign In) to pick between **STY4**, **SAN-NT1B**, and **RSE1A** — the choice is saved
 to `localStorage` and the page reloads, so every fetch in the app comes back scoped to the newly
 picked project.
 
