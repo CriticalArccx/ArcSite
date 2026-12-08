@@ -790,11 +790,11 @@ export function useSaveEquipmentTrackerSettings() {
 // its own script and its own URL, stored in arcapp_settings (not launchpad_projects — that row's
 // google_script_url is CxAlloy's and shared with LaunchPad; this one is ArcSite-only). The script
 // is apps-script/joint-pack-photos/Code.gs. Photos go under the folder ID set in the Joint Packs
-// module settings, one subfolder per asset. Who uploads them (ARC-638):
-// - someone who has connected Google Drive: the google-drive Edge Function uploads with their own
-//   Google account, so Drive's history shows their name; the script then only records the links;
-// - anyone else (or if that upload can't be done): the script uploads as its owner and puts the
-//   person's name in each file's description. Both write "Logged by" in the sheet.
+// module settings, one subfolder per asset. Who uploads them (ARC-638): the google-drive Edge
+// Function, with the photographer's own Google account, so Drive's history shows their email; the
+// script then only writes the links into the sheet. Each person connects Google Drive once on the
+// Joint Packs page and can't save until they have. Until that function is deployed and configured,
+// the script uploads the photos itself, as its owner, as it always has.
 // ---------------------------------------------------------------------------
 
 async function getJointPackScriptUrl(): Promise<string> {
@@ -860,7 +860,7 @@ export type JointPackLogResult = {
   results: Array<{ side: string; url: string }>
   /** true when the photos were uploaded with the person's own Google account */
   asUser: boolean
-  /** anything worth telling the person, e.g. why their own account couldn't be used */
+  /** anything worth telling the person, e.g. an earlier photo that couldn't be removed */
   notes: string[]
 }
 export type LogJointPackPhotosParams = {
@@ -877,16 +877,6 @@ async function logJointPackPhotos(params: LogJointPackPhotosParams): Promise<Joi
     invalidateRequests('jointpack-data')
   }
 }
-/** "Name (email)" of the signed-in person, for the sheet's "Logged by" column. */
-async function currentLoggedBy(): Promise<string> {
-  const { data } = await supabase.auth.getSession()
-  const user = data.session?.user
-  if (!user?.email) return ''
-  const meta = (user.user_metadata ?? {}) as { full_name?: string; name?: string }
-  const name = String(meta.full_name || meta.name || '').trim()
-  return name ? `${name} (${user.email})` : user.email
-}
-
 async function postJointPackScript(body: Record<string, unknown>): Promise<{ results: Array<{ side: string; url: string }> }> {
   const scriptUrl = await getJointPackScriptUrl()
   const res = await fetch(scriptUrl, {
@@ -905,11 +895,9 @@ async function postJointPackScript(body: Record<string, unknown>): Promise<{ res
 async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<JointPackLogResult> {
   const { jointPackPhotosFolder: folderId } = await getSettings()
   if (!folderId.trim()) throw new Error('Set a Google Drive destination folder in Settings before logging Joint Pack photos.')
-  const loggedBy = await currentLoggedBy()
-  const pack = { building: params.building, asset: params.asset, jointPackNumber: params.jointPackNumber, loggedBy }
+  const pack = { building: params.building, asset: params.asset, jointPackNumber: params.jointPackNumber }
 
-  // 1. With the person's own Google account, if they've connected Google Drive.
-  const notes: string[] = []
+  // With the person's own Google account, so Drive records their email as the file's creator.
   const own = await invokeGoogleDrive<{ results: Array<{ side: string; url: string }>; notes?: string[] }>({
     action: 'upload',
     folderId: folderId.trim(),
@@ -921,18 +909,19 @@ async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<Jo
     await postJointPackScript({ action: 'recordPhotos', ...pack, photos: own.results })
     return { results: own.results, asUser: true, notes: own.notes ?? [] }
   }
-  // Not connected (or the function isn't deployed): the usual case, nothing to say.
-  if (own.code !== 'not_connected' && own.code !== 'unavailable') notes.push(`${own.message} Saved through the shared ArcSite account instead.`)
-  else if (own.code === 'not_connected' && own.message !== 'Connect Google Drive first.') notes.push(`${own.message} Saved through the shared ArcSite account instead.`)
+  // Not connected, no access to the folder, or Drive refused: nothing is saved, so a photo never
+  // lands in Drive without its photographer's email. The photos stay queued to try again.
+  if (own.code === 'not_connected') throw new Error('Connect Google Drive (top of this page) before saving photos, so they are saved under your Google account.')
+  if (own.code !== 'unavailable') throw own
 
-  // 2. Through the Apps Script, as its owner, with the person's name on the files.
+  // The google-drive function isn't set up yet: the Apps Script uploads, as it always has.
   const viaScript = await postJointPackScript({
     action: 'logPhotos',
     ...pack,
     folderId: folderId.trim(),
     photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
   })
-  return { results: viaScript.results, asUser: false, notes }
+  return { results: viaScript.results, asUser: false, notes: [] }
 }
 export function useLogJointPackPhotos() {
   return useApiFn(logJointPackPhotos)

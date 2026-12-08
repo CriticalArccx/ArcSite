@@ -30,21 +30,19 @@
  *      empty). Moving a Drive file keeps its link, so the links in the sheet keep working. It is
  *      safe to run again.
  *
- * Who took the photos (ARC-638): people who have connected Google Drive in ArcSite upload their
- * photos with their own Google account (the google-drive Edge Function), so Drive's history shows
- * their name; ArcSite then calls recordPhotos here just to write the links into the sheet. Anyone
- * else's photos are uploaded by this script (logPhotos), with their name in the file's
- * description. Either way column G, "Logged by", records who saved them last.
+ * Who took the photos (ARC-638): once the google-drive Edge Function is set up, ArcSite uploads
+ * each photo with the photographer's own Google account, so Drive's history shows their email,
+ * and calls recordPhotos here only to write the links into the sheet. logPhotos (upload by this
+ * script, as its owner) is what ArcSite uses until that function is set up.
  *
  * Expects two tabs on this spreadsheet:
- *   "Joint Packs": columns Building, Asset, Joint Pack #, Top, Side, Bottom, Logged by
+ *   "Joint Packs": columns Building, Asset, Joint Pack #, Top, Side, Bottom
  *   "Settings":    column A, a "Joint Pack Assets" header, then one asset name per row
  */
 
 const JOINT_PACK_SHEET_NAME = 'Joint Packs';
 const SETTINGS_SHEET_NAME = 'Settings';
 const SIDE_COLUMNS = { Top: 4, Side: 5, Bottom: 6 };
-const LOGGED_BY_COLUMN = 7;
 
 function doGet(e) {
   try {
@@ -99,7 +97,7 @@ function getJointPackData() {
 }
 
 /**
- * body: { building, asset, jointPackNumber, folderId, loggedBy, photos: [{ side: 'Top'|'Side'|'Bottom', base64 }] }
+ * body: { building, asset, jointPackNumber, folderId, photos: [{ side: 'Top'|'Side'|'Bottom', base64 }] }
  * Saves each photo in the asset's folder (named "Building - Asset - Joint Pack # - Side.jpg"),
  * writes its view URL into the matching Top/Side/Bottom cell, and appends a new row first if this
  * Building/Asset/Joint Pack # combination isn't in the sheet yet. Retaking a side replaces that
@@ -126,7 +124,6 @@ function logPhotos(body) {
   const groupName = jointPackGroupName(building, asset, jpNumber);
   const groupFolder = getOrCreateSubfolder(photosFolder, assetFolderName(asset));
 
-  const loggedBy = String(body.loggedBy || '').trim();
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOINT_PACK_SHEET_NAME);
   const rowIndex = rowFor(sheet, building, asset, jpNumber);
 
@@ -149,21 +146,19 @@ function logPhotos(body) {
 
     const bytes = Utilities.base64Decode(stripDataUrlPrefix(String(p.base64 || '')));
     const file = groupFolder.createFile(Utilities.newBlob(bytes, 'image/jpeg', fileName));
-    if (loggedBy) file.setDescription('Joint pack photo taken by ' + loggedBy + ' in ArcSite.');
     const url = 'https://drive.google.com/file/d/' + file.getId() + '/view';
 
     sheet.getRange(rowIndex, col).setValue(url);
     results.push({ side, url });
   });
-  setLoggedBy(sheet, rowIndex, loggedBy);
 
   return { status: 'ok', row: rowIndex, folderUrl: groupFolder.getUrl(), results };
 }
 
 /**
- * body: { building, asset, jointPackNumber, loggedBy, photos: [{ side: 'Top'|'Side'|'Bottom', url }] }
+ * body: { building, asset, jointPackNumber, photos: [{ side: 'Top'|'Side'|'Bottom', url }] }
  * For photos ArcSite already uploaded to Drive with the photographer's own Google account: writes
- * each link into the matching Top/Side/Bottom cell (adding the row if needed) and who logged it.
+ * each link into the matching Top/Side/Bottom cell, adding the row if needed.
  */
 function recordPhotos(body) {
   const building = String(body.building || '').trim();
@@ -185,7 +180,6 @@ function recordPhotos(body) {
     sheet.getRange(rowIndex, col).setValue(url);
     results.push({ side, url });
   });
-  setLoggedBy(sheet, rowIndex, String(body.loggedBy || '').trim());
   return { status: 'ok', row: rowIndex, results };
 }
 
@@ -204,15 +198,6 @@ function rowFor(sheet, building, asset, jpNumber) {
   } finally {
     lock.releaseLock();
   }
-}
-
-/** Column G, "Logged by": who last saved photos for this joint pack, and when. */
-function setLoggedBy(sheet, rowIndex, loggedBy) {
-  if (!loggedBy) return;
-  const header = sheet.getRange(1, LOGGED_BY_COLUMN);
-  if (!String(header.getValue() || '').trim()) header.setValue('Logged by');
-  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
-  sheet.getRange(rowIndex, LOGGED_BY_COLUMN).setValue(loggedBy + ' · ' + stamp);
 }
 
 /** "Building - Asset - Joint Pack #", with characters Drive names shouldn't contain replaced. */

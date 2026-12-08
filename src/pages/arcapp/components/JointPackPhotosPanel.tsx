@@ -546,7 +546,7 @@ function JointPackRowItem({
       const photos = entries.map(([side, dataUrl]) => ({ side, dataUrl }))
       const r = await logFn.trigger({ building, asset, jointPackNumber: row.jointPackNumber, photos }).result
       setPending({})
-      // Saved; anything else worth knowing (e.g. why it went through the shared account).
+      // Saved; anything else worth knowing (e.g. an earlier photo that couldn't be removed).
       if (r.notes.length) setError(r.notes.join(' '))
       onLogged()
     } catch (err) {
@@ -778,7 +778,7 @@ function JointPackCamera({
     }
     setSaving(false)
     if (saved) {
-      const how = asUser === saved ? ' under your name' : asUser === 0 ? ' through the shared ArcSite account' : ''
+      const how = asUser === saved ? ' under your Google account' : ''
       setSavedMsg(`Saved ${saved} photo${saved === 1 ? '' : 's'} to Drive${how}.${notes.size ? ' ' + Array.from(notes).join(' ') : ''}`)
       onLogged()
     }

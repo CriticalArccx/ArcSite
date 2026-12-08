@@ -1,6 +1,6 @@
-// google-drive — saves Joint Pack photos to Google Drive as the person who took them (ARC-638),
-// so Drive's activity and "Owner"/"Created by" show their name instead of the shared Apps Script
-// account.
+// google-drive — saves Joint Pack photos to Google Drive as the person who took them (ARC-638):
+// each file is created by their own Google account, so Drive's history shows their email instead
+// of the shared Apps Script account. Nothing else records who took a photo.
 //
 // How it works:
 // - Each person clicks "Connect Google Drive" on the Joint Packs page once and approves access to
@@ -11,7 +11,7 @@
 //   links. The browser then asks the Joint Pack Apps Script to write the links into the sheet.
 // - The person's Google account needs edit access to the Joint Pack Photos folder (share it with
 //   them, or with a Google Group they're in). If it doesn't have that, the upload is refused with
-//   code 'no_folder_access' and the app falls back to saving through the Apps Script.
+//   code 'no_folder_access' and the app shows that message; nothing is saved.
 //
 // Requests:
 //   POST {action:'connect', returnTo}  signed-in user → { url } of Google's consent screen
@@ -179,9 +179,9 @@ async function getOrCreateFolder(token: string, parentId: string, name: string):
   })
 }
 
-async function uploadJpeg(token: string, parentId: string, name: string, description: string, bytes: Uint8Array): Promise<DriveFile> {
+async function uploadJpeg(token: string, parentId: string, name: string, bytes: Uint8Array): Promise<DriveFile> {
   const boundary = 'arcsite' + crypto.randomUUID().replace(/-/g, '')
-  const meta = JSON.stringify({ name, parents: [parentId], mimeType: 'image/jpeg', description })
+  const meta = JSON.stringify({ name, parents: [parentId], mimeType: 'image/jpeg' })
   const head = enc.encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: image/jpeg\r\n\r\n`)
   const tail = enc.encode(`\r\n--${boundary}--`)
   const body = new Uint8Array(head.length + bytes.length + tail.length)
@@ -213,7 +213,7 @@ function decodeBase64(s: string): Uint8Array {
 
 type UploadBody = { folderId?: string; building?: string; asset?: string; jointPackNumber?: string; photos?: Array<{ side?: string; base64?: string }> }
 
-async function upload(db: SupabaseClient, caller: { email: string; name: string }, body: UploadBody): Promise<Response> {
+async function upload(db: SupabaseClient, caller: { email: string }, body: UploadBody): Promise<Response> {
   const folderId = String(body.folderId ?? '').trim()
   const building = String(body.building ?? '').trim()
   const asset = String(body.asset ?? '').trim()
@@ -247,7 +247,6 @@ async function upload(db: SupabaseClient, caller: { email: string; name: string 
 
   const groupName = clean([building, asset, jp].join(' - '))
   const assetFolder = await getOrCreateFolder(token, folderId, clean(asset))
-  const who = caller.name ? `${caller.name} (${caller.email})` : caller.email
   const results: Array<{ side: string; url: string }> = []
   const notes: string[] = []
   for (const p of photos) {
@@ -264,7 +263,7 @@ async function upload(db: SupabaseClient, caller: { email: string; name: string 
         notes.push(`The earlier ${side} photo couldn't be removed.`)
       })
     }
-    const file = await uploadJpeg(token, assetFolder.id, fileName, `Joint pack photo taken by ${who} in ArcSite.`, decodeBase64(String(p.base64 ?? '')))
+    const file = await uploadJpeg(token, assetFolder.id, fileName, decodeBase64(String(p.base64 ?? '')))
     results.push({ side, url: `https://drive.google.com/file/d/${file.id}/view` })
   }
   await db.from('arcapp_google_drive_accounts').update({ last_used_at: new Date().toISOString(), last_error: null }).eq('email', caller.email)
@@ -357,7 +356,8 @@ Deno.serve(async (req) => {
         return json({ ok: true })
       }
       case 'upload': {
-        if (!configured) return json({ error: 'Google Drive is not configured.', code: 'not_connected' }, 409)
+        // Not set up yet: ArcSite keeps saving through the Apps Script, as before ARC-638.
+        if (!configured) return json({ error: 'Google Drive is not configured.', code: 'unavailable' }, 409)
         return await upload(db, caller, body)
       }
       default:

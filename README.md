@@ -746,23 +746,23 @@ every 2 minutes while it's open, and a scheduled job checks every 5 minutes.
 
 Until the function is deployed and configured, the Connect button doesn't appear.
 
-## Joint Pack photos saved under each person's name (ARC-638)
+## Joint Pack photos created by each person's Google account (ARC-638)
 
 **Added 2026-12-07.** Drive's history shows the Google account that created a file. The Joint
-Pack Apps Script runs as its owner, so every photo it saves looks like that account took it. Now
-each person can click **Connect Google Drive** on the Joint Packs page and approve access once.
-From then on:
+Pack Apps Script runs as its owner, so every photo it saved looked like that account took it. Now
+each photo is created in Drive by the photographer's own Google account, so Drive's history
+(Activity, "Created by") shows their email. That is the only record of who took a photo: nothing
+extra goes in the sheet or the file.
 
-- Their photos are uploaded to Drive with **their own Google account** (the `google-drive` Edge
-  Function), into the same Joint Pack Photos / Asset folder, so Drive's activity and "Created by"
-  show their name. The Apps Script then only writes the links into the sheet (`recordPhotos`).
-- **Their Google account needs edit access to the Joint Pack Photos folder.** Share the folder
-  with the site team, or with a Google Group they're in. Without that access, the photos are
-  saved through the shared account instead, and the page says why.
-- People who haven't connected are saved through the shared account as before. Their name goes in
-  each file's description.
-- Either way, the sheet's column G, **Logged by**, records who last saved photos for each joint
-  pack, and when. The header is added the first time it's used.
+- Each person clicks **Connect Google Drive** on the Joint Packs page and approves access, once.
+- Saving uploads the photos with their account (the `google-drive` Edge Function) into Joint Pack
+  Photos / Asset, as before. The Apps Script then only writes the links into the sheet
+  (`recordPhotos`).
+- **Saving needs the connection.** Someone who hasn't connected is asked to connect first, and
+  their photos stay queued. This way no photo lands in Drive without its photographer's email.
+- **Their Google account needs edit access to the Joint Pack Photos folder.** Share it with the
+  site team, or with a Google Group they're in. Without access, the save is refused with that
+  message and the photos stay queued.
 - **Disconnect** revokes ArcSite's access to their Drive.
 
 Google tokens live in `arcapp_google_drive_accounts` (RLS on, no policies). The browser never sees
@@ -770,22 +770,22 @@ them.
 
 ### Setup, once
 
-1. **Table**: run `supabase/google-drive.sql`.
-2. **Google Cloud** (the same project and OAuth client as Google Tasks):
+1. **Apps Script**: paste the current `apps-script/joint-pack-photos/Code.gs` and deploy a new
+   version of the existing deployment, so the URL stays the same. `recordPhotos` is new.
+2. **Table**: run `supabase/google-drive.sql`.
+3. **Google Cloud** (the same project and OAuth client as Google Tasks):
    - Enable the **Google Drive API**.
    - On the OAuth consent screen, add the scopes `profile` and `https://www.googleapis.com/auth/drive`.
      Full Drive access is needed because the photos go into a folder ArcSite didn't create. With
      user type **Internal**, Google doesn't need to review it.
    - On the OAuth client, add the redirect URI
      `https://<project-ref>.supabase.co/functions/v1/google-drive/callback`.
-3. **Deploy**: `supabase functions deploy google-drive --no-verify-jwt`. It uses the same
+4. **Deploy**: `supabase functions deploy google-drive --no-verify-jwt`. It uses the same
    `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `APP_ORIGINS` secrets as `google-tasks`.
-4. **Apps Script**: paste the current `apps-script/joint-pack-photos/Code.gs` and deploy a new
-   version of the existing deployment, so the URL stays the same. `recordPhotos` and the "Logged
-   by" column are new.
+5. **Drive**: share the Joint Pack Photos folder with the site team as editors.
 
-Until the function is deployed and configured, the Connect button doesn't appear and photos save
-exactly as before, plus the "Logged by" column once the script is updated.
+Until the function is deployed and configured, the Connect box doesn't appear and the Apps Script
+saves photos exactly as before.
 
 ## Load speed — shared requests (ARC-321)
 

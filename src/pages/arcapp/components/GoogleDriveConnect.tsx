@@ -7,7 +7,7 @@ import type { GoogleDriveStatus } from '../../../lib/api'
 /**
  * ARC-638: the signed-in person's Google Drive connection, on the Joint Packs page. Connecting
  * sends them through Google's consent screen once; after that the photos they save are uploaded
- * with their own Google account, so Drive's history shows their name.
+ * with their own Google account, so Drive's history shows their email. Saving photos needs it.
  *
  * Renders nothing until the google-drive function is deployed and configured, so the page looks
  * the same as before until the setup is done.
@@ -34,7 +34,7 @@ export default function GoogleDriveConnect() {
     if (result) {
       setMessage(
         result === 'connected'
-          ? { ok: true, text: 'Google Drive connected. Photos you save from now on are saved under your name.' }
+          ? { ok: true, text: 'Google Drive connected. Photos you save are created by your Google account.' }
           : { ok: false, text: params.get('reason') || 'Google Drive could not be connected.' },
       )
       params.delete('gdrive')
@@ -62,7 +62,7 @@ export default function GoogleDriveConnect() {
     setBusy(true)
     try {
       await disconnectGoogleDrive()
-      setMessage({ ok: true, text: 'Google Drive disconnected. Photos you save now go through the shared ArcSite account, with your name in the file details.' })
+      setMessage({ ok: true, text: 'Google Drive disconnected. Connect again before saving more photos.' })
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : 'Could not disconnect.' })
     } finally {
@@ -79,10 +79,10 @@ export default function GoogleDriveConnect() {
 
   if (!status.connected) {
     return (
-      <Notice>
+      <Notice warn>
         <span className="stack-s" style={{ gap: 6 }}>
           <span>
-            Connect your Google account so the photos you take are saved in Drive under your name. You approve it once. Your Google account needs edit access to the Joint Pack Photos folder.
+            Connect Google Drive to save photos. Each photo is created in Drive by your Google account, so Drive&apos;s history shows who took it. You approve it once. Your Google account needs edit access to the Joint Pack Photos folder.
           </span>
           <span className="row">
             <button type="button" className="btn btn-outline" disabled={busy} onClick={connect}>
