@@ -787,18 +787,55 @@ function JointPackCamera({
               <span>{cameraError}</span>
             </div>
           ) : (
-            <div style={{ position: 'relative' }}>
+            <div className="jp-cam">
               {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-              <video ref={videoRef} className="sl-video" playsInline muted aria-label="Live camera preview" />
+              <video ref={videoRef} className="sl-video jp-cam-video" playsInline muted aria-label="Live camera preview" />
               {!ready && (
                 <div className="cam" style={{ position: 'absolute', inset: 0 }}>
                   <Icon name="camera" size={32} />
                   <span>Starting camera…</span>
                 </div>
               )}
+              {/* Controls on the preview itself, so on an iPad (where the form stacks below the
+                  video) the side and shutter are always in reach without scrolling. */}
+              <div className="jp-cam-top">
+                <span className="jp-cam-target">
+                  {asset && jp.trim() ? (
+                    <>
+                      <span className="mono">{asset}</span> · <span className="mono">{jp.trim()}</span>
+                    </>
+                  ) : (
+                    'Pick an asset and Joint Pack #'
+                  )}
+                </span>
+                <div className="jp-cam-sides" role="radiogroup" aria-label="Side to photograph">
+                  {SIDES.map((s) => (
+                    <button key={s} type="button" role="radio" aria-checked={side === s} className={'jp-cam-side' + (side === s ? ' on' : '')} onClick={() => setSide(s)}>
+                      {s}
+                      {pending[s] ? <span className="jp-cam-mark">queued</span> : existing[s] ? <span className="jp-cam-mark">✓</span> : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="jp-cam-bottom">
+                <span />
+                <button
+                  type="button"
+                  className="jp-shutter"
+                  disabled={!ready || !asset || !jp.trim()}
+                  aria-label={`Take the ${side.toLowerCase()} photo`}
+                  title={`Take the ${side.toLowerCase()} photo`}
+                  onClick={capture}
+                >
+                  <span />
+                </button>
+                <button type="button" className="btn btn-primary jp-cam-save" disabled={saving || queuedCount === 0} onClick={saveAll}>
+                  {saving ? 'Saving…' : `Save (${queuedCount})`}
+                </button>
+              </div>
             </div>
           )}
-          <span className="muted">The live camera stays on while you pick the next shot.</span>
+          <span className="muted">The live camera stays on while you pick the next shot. Tap the round button to take the selected side.</span>
         </div>
 
         <div className="stack sl-form">
@@ -848,10 +885,7 @@ function JointPackCamera({
             {existing[side] && !pending[side] && <span className="muted">Already photographed. A new capture replaces it.</span>}
           </div>
           <div className="row">
-            <button type="button" className="btn btn-outline" disabled={!ready || !asset || !jp.trim()} onClick={capture}>
-              <Icon name="camera" size={16} />
-              Capture {side.toLowerCase()}
-            </button>
+            {cameraError ? null : <span className="muted">Take photos with the round button on the camera.</span>}
             <button type="button" className="btn btn-primary" disabled={saving || queuedCount === 0} onClick={saveAll}>
               {saving ? 'Saving…' : `Save photos (${queuedCount} queued)`}
             </button>
