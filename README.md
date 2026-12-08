@@ -754,19 +754,24 @@ each photo is created in Drive by the photographer's own Google account, so Driv
 (Activity, "Created by") shows their email. That is the only record of who took a photo: nothing
 extra goes in the sheet or the file.
 
-- **Drive access is asked for at sign-in, nowhere else (ARC-640/641).** "Continue with Google"
-  also asks the person to allow Google Drive. Right after that sign-in, the app hands Google's
+> **Paused (ARC-644).** Sign-in no longer asks for Google Drive, and the app no longer stores
+> anyone's Google tokens. Photos are saved with the fallback account's Drive (below), so they
+> show as created by that account. Access already stored stays in the table and is still used.
+> To turn per-person attribution back on, see the comment on `googleSignInOptions` in
+> `src/lib/useCurrentUser.ts`.
+
+- **Drive access was asked for at sign-in, nowhere else (ARC-640/641).** "Continue with Google"
+  also asked the person to allow Google Drive. Right after that sign-in, the app handed Google's
   refresh token to the `google-drive` function (`store`). The function checks with Google that
   the token was issued to this app, for this person, with Drive access, and only then keeps it.
-- Saving uploads the photos with their account (the `google-drive` Edge Function) into Joint Pack
-  Photos / Asset, as before. The Apps Script then only writes the links into the sheet
-  (`recordPhotos`).
-- **Saving needs that access.** Someone without it (signed in with a magic link, unticked Drive,
-  or last signed in before this) is told to sign out and sign back in with Google, and their
-  photos stay queued. This way no photo lands in Drive without its photographer's email.
-- **Their Google account needs edit access to the Joint Pack Photos folder.** Share it with the
-  site team, or with a Google Group they're in. Without access, the save is refused with that
-  message and the photos stay queued.
+- Saving uploads the photos (the `google-drive` Edge Function) into Joint Pack Photos / Asset, as
+  before. The Apps Script then only writes the links into the sheet (`recordPhotos`).
+- **Saving never loses photos (ARC-644).** The function uses the photographer's own stored Drive
+  access if there is any. Otherwise, or if it can't be used (access expired or removed, no edit
+  access to the folder, or Google refused it), it saves with the fallback account's Drive:
+  `cbaldwin@criticalarccx.com`, or the `DRIVE_FALLBACK_EMAIL` secret if set. If that fails too,
+  the Apps Script saves them as its owner. The app says why when a stored account couldn't be
+  used. The fallback account must have its Drive access stored and edit access to the folder.
 
 Google tokens live in `arcapp_google_drive_accounts` (RLS on, no policies). The browser never sees
 them.
