@@ -792,8 +792,8 @@ export function useSaveEquipmentTrackerSettings() {
 // is apps-script/joint-pack-photos/Code.gs. Photos go under the folder ID set in the Joint Packs
 // module settings, one subfolder per asset. Who uploads them (ARC-638): the google-drive Edge
 // Function, with the photographer's own Google account, so Drive's history shows their email; the
-// script then only writes the links into the sheet. Each person connects Google Drive once on the
-// Joint Packs page and can't save until they have. Until that function is deployed and configured,
+// script then only writes the links into the sheet. Drive access is asked for when someone signs in
+// with Google; without it they can't save until they sign in with Google again. Until that function is deployed and configured,
 // the script uploads the photos itself, as its owner, as it always has.
 // ---------------------------------------------------------------------------
 
@@ -911,7 +911,11 @@ async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<Jo
   }
   // Not connected, no access to the folder, or Drive refused: nothing is saved, so a photo never
   // lands in Drive without its photographer's email. The photos stay queued to try again.
-  if (own.code === 'not_connected') throw new Error('Connect Google Drive (top of this page) before saving photos, so they are saved under your Google account.')
+  if (own.code === 'not_connected') {
+    throw new Error(
+      `${own.message} Sign out of ArcSite, sign back in with "Continue with Google" and allow Google Drive when Google asks. Your photos stay queued until then.`,
+    )
+  }
   if (own.code !== 'unavailable') throw own
 
   // The google-drive function isn't set up yet: the Apps Script uploads, as it always has.
@@ -2633,11 +2637,10 @@ export function useDeleteTask() {
 }
 
 // ---------------------------------------------------------------------------
-// Google Drive connection (ARC-638) — the `google-drive` Edge Function holds each person's Google
-// token server-side and uploads their Joint Pack photos with it. See that file's header.
+// Google Drive (ARC-638/641) — Drive access is asked for at Google sign-in; the `google-drive` Edge
+// Function keeps each person's Google token server-side and uploads their Joint Pack photos with
+// it. See that file's header.
 // ---------------------------------------------------------------------------
-
-export type GoogleDriveStatus = { configured: boolean; connected: boolean; googleEmail: string | null; lastError: string | null }
 
 /** code: 'not_connected' | 'no_folder_access' from the function; 'unavailable' when the function
  * isn't deployed or can't be reached. */
@@ -2662,23 +2665,9 @@ async function invokeGoogleDrive<T>(body: Record<string, unknown>): Promise<T> {
   return data as T
 }
 
-export function getGoogleDriveStatus(): Promise<GoogleDriveStatus> {
-  return invokeGoogleDrive<GoogleDriveStatus>({ action: 'status' })
-}
-
-/** Sends the browser to Google's consent screen; Google returns to /jointpacks?gdrive=connected|error. */
-export async function connectGoogleDrive(): Promise<void> {
-  const { url } = await invokeGoogleDrive<{ url: string }>({ action: 'connect', returnTo: window.location.origin })
-  window.location.assign(url)
-}
-
 /** ARC-640: right after Google sign-in, keep the Drive access the person approved there. */
 export async function storeGoogleDriveFromSignIn(accessToken: string, refreshToken: string): Promise<void> {
   await invokeGoogleDrive({ action: 'store', accessToken, refreshToken })
-}
-
-export async function disconnectGoogleDrive(): Promise<void> {
-  await invokeGoogleDrive({ action: 'disconnect' })
 }
 
 // ---------------------------------------------------------------------------
