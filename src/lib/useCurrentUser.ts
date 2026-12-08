@@ -189,8 +189,11 @@ export function useCurrentUser(): {
       // ARC-640: Google sign-in also asks for Drive access (see signInWithGoogle). Google's refresh
       // token is only in the session right after that redirect, so hand it to the google-drive
       // function now; it checks the token belongs to this person and this app before keeping it.
-      // Best effort: if it fails, the Joint Packs page still offers "Connect Google Drive".
-      if (event === 'SIGNED_IN' && session?.provider_token && session.provider_refresh_token) {
+      // Coming back from Google the session often arrives as INITIAL_SESSION rather than
+      // SIGNED_IN, so look at any event that carries Google's tokens. Each refresh token is only
+      // sent once per tab. Best effort: saving joint pack photos retries this itself
+      // (sendJointPackPhotos in api.ts) and shows the reason if it still fails.
+      if (session?.provider_token && session.provider_refresh_token && event !== 'SIGNED_OUT') {
         void storeGoogleDriveFromSignIn(session.provider_token, session.provider_refresh_token).catch(() => {})
       }
     })

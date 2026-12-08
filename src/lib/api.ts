@@ -898,12 +898,21 @@ async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<Jo
   const pack = { building: params.building, asset: params.asset, jointPackNumber: params.jointPackNumber }
 
   // With the person's own Google account, so Drive records their email as the file's creator.
-  const own = await invokeGoogleDrive<{ results: Array<{ side: string; url: string }>; notes?: string[] }>({
-    action: 'upload',
-    folderId: folderId.trim(),
-    ...pack,
-    photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
-  }).catch((e: GoogleDriveError) => e)
+  const uploadOwn = () =>
+    invokeGoogleDrive<{ results: Array<{ side: string; url: string }>; notes?: string[] }>({
+      action: 'upload',
+      folderId: folderId.trim(),
+      ...pack,
+      photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
+    }).catch((e: GoogleDriveError) => e)
+  let own = await uploadOwn()
+  // No Drive access stored yet: if this tab still has the tokens from Google sign-in, store them
+  // now and try once more.
+  let storeProblem: string | null = null
+  if (own instanceof GoogleDriveError && own.code === 'not_connected') {
+    storeProblem = await storeDriveFromCurrentSession()
+    if (!storeProblem) own = await uploadOwn()
+  }
   if (!(own instanceof Error)) {
     // The photos are in Drive; the sheet still needs the links.
     await postJointPackScript({ action: 'recordPhotos', ...pack, photos: own.results })
@@ -912,8 +921,9 @@ async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<Jo
   // Not connected, no access to the folder, or Drive refused: nothing is saved, so a photo never
   // lands in Drive without its photographer's email. The photos stay queued to try again.
   if (own.code === 'not_connected') {
+    const why = storeProblem && storeProblem !== 'no Google sign-in tokens in this session' ? ` (Saving your Google Drive access failed: ${storeProblem})` : ''
     throw new Error(
-      `${own.message} Sign out of ArcSite, sign back in with "Continue with Google" and allow Google Drive when Google asks. Your photos stay queued until then.`,
+      `${own.message}${why} Sign out of ArcSite, sign back in with "Continue with Google" and allow Google Drive when Google asks. Your photos stay queued until then.`,
     )
   }
   if (own.code !== 'unavailable') throw own
@@ -2665,9 +2675,32 @@ async function invokeGoogleDrive<T>(body: Record<string, unknown>): Promise<T> {
   return data as T
 }
 
+/** Refresh tokens already handed to the google-drive function in this tab, so each is sent once. */
+const storedDriveTokens = new Set<string>()
+
 /** ARC-640: right after Google sign-in, keep the Drive access the person approved there. */
 export async function storeGoogleDriveFromSignIn(accessToken: string, refreshToken: string): Promise<void> {
-  await invokeGoogleDrive({ action: 'store', accessToken, refreshToken })
+  if (storedDriveTokens.has(refreshToken)) return
+  const r = await invokeGoogleDrive<{ ok?: boolean; skipped?: string }>({ action: 'store', accessToken, refreshToken })
+  if (r && r.ok === false && r.skipped) throw new GoogleDriveError(r.skipped, 'not_connected')
+  storedDriveTokens.add(refreshToken)
+}
+
+/**
+ * ARC-642: the Google tokens from this tab's sign-in, if Supabase still holds them, handed to the
+ * google-drive function again. Returns null when that worked, otherwise why it didn't.
+ */
+async function storeDriveFromCurrentSession(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession()
+  const s = data.session
+  if (!s?.provider_token || !s.provider_refresh_token) return 'no Google sign-in tokens in this session'
+  storedDriveTokens.delete(s.provider_refresh_token)
+  try {
+    await storeGoogleDriveFromSignIn(s.provider_token, s.provider_refresh_token)
+    return null
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
 }
 
 // ---------------------------------------------------------------------------
