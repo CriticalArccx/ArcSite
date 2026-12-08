@@ -20,7 +20,9 @@
 //   POST {action:'status'}      → whether this person has Drive access stored
 //   POST {action:'disconnect'}  → revokes and forgets the token
 //   POST {action:'upload', folderId, building, asset, jointPackNumber, photos:[{side, base64}]}
-//        → { results:[{side,url}], folderUrl, notes }
+//        → { results:[{side,url}], folderUrl, notes, savedAs, asUser }. Tries the caller's own
+//        Google account, then the fallback account (FALLBACK_EMAIL, ARC-644); if neither works it
+//        answers code 'drive_failed' and the app saves through the Apps Script instead.
 //
 // Deploy with --no-verify-jwt; each action checks the caller's session itself (see getCaller).
 //   supabase functions deploy google-drive --no-verify-jwt
@@ -166,38 +168,46 @@ function decodeBase64(s: string): Uint8Array {
 
 type UploadBody = { folderId?: string; building?: string; asset?: string; jointPackNumber?: string; photos?: Array<{ side?: string; base64?: string }> }
 
-async function upload(db: SupabaseClient, caller: { email: string }, body: UploadBody): Promise<Response> {
-  const folderId = String(body.folderId ?? '').trim()
-  const building = String(body.building ?? '').trim()
-  const asset = String(body.asset ?? '').trim()
-  const jp = String(body.jointPackNumber ?? '').trim()
-  const photos = Array.isArray(body.photos) ? body.photos : []
-  if (!folderId || !building || !asset || !jp || !photos.length) return json({ error: 'folderId, building, asset, jointPackNumber and photos are required.' }, 400)
-  if (photos.some((p) => !SIDES.includes(String(p.side)))) return json({ error: 'Each photo needs a side of Top, Side or Bottom.' }, 400)
+/**
+ * ARC-644: whose Drive access is used when the photographer's own can't be (not signed in with
+ * Google, access expired or removed, no edit access to the folder, or Drive refused), so photos
+ * are still saved instead of lost. A DRIVE_FALLBACK_EMAIL secret replaces it. That person must have
+ * signed in to ArcSite with Google and allowed Drive, so their access is stored.
+ */
+const FALLBACK_EMAIL = (env('DRIVE_FALLBACK_EMAIL') || 'cbaldwin@criticalarccx.com').toLowerCase()
 
-  const { data: acct } = await db.from('arcapp_google_drive_accounts').select('refresh_token, google_email').eq('email', caller.email).maybeSingle()
-  if (!acct) return json({ error: 'No Google Drive access stored for you yet.', code: 'not_connected' }, 409)
+/** Thrown when an account can't be used for this upload; `message` says why, for the person. */
+class CantUse extends Error {
+  /** Nothing stored for this person: the normal case while sign-in doesn't ask for Drive. */
+  constructor(message: string, readonly notStored = false) {
+    super(message)
+  }
+}
 
+/** A Drive access token for this ArcSite user's stored Google access, checked against the folder. */
+async function tokenFor(db: SupabaseClient, email: string, folderId: string): Promise<{ token: string; googleEmail: string }> {
+  const { data: acct } = await db.from('arcapp_google_drive_accounts').select('refresh_token, google_email').eq('email', email).maybeSingle()
+  if (!acct) throw new CantUse(`No Google Drive access is stored for ${email}.`, true)
   let token: string
   try {
     token = (await tokenRequest({ grant_type: 'refresh_token', refresh_token: acct.refresh_token })).access_token
   } catch (e) {
-    const msg = e instanceof GoogleError && e.message === 'invalid_grant' ? 'Your Google Drive access has expired or was removed.' : e instanceof Error ? e.message : String(e)
-    await db.from('arcapp_google_drive_accounts').update({ last_error: msg }).eq('email', caller.email)
-    return json({ error: msg, code: 'not_connected' }, 409)
+    const msg = e instanceof GoogleError && e.message === 'invalid_grant' ? `The Google Drive access for ${email} has expired or was removed.` : e instanceof Error ? e.message : String(e)
+    await db.from('arcapp_google_drive_accounts').update({ last_error: msg }).eq('email', email)
+    throw new CantUse(msg)
   }
-
-  // Can this Google account add files to the Joint Pack Photos folder?
   try {
     const root = await drive<{ capabilities?: { canAddChildren?: boolean } }>(token, `/files/${encodeURIComponent(folderId)}?supportsAllDrives=true&fields=capabilities(canAddChildren)`)
     if (!root.capabilities?.canAddChildren) throw new GoogleError(403, 'no add access')
   } catch (e) {
-    if (e instanceof GoogleError && (e.status === 403 || e.status === 404)) {
-      return json({ error: `Your Google account (${acct.google_email}) can't add files to the Joint Pack Photos folder. Ask the folder's owner to share it with you as an editor.`, code: 'no_folder_access' }, 403)
-    }
-    throw e
+    if (e instanceof GoogleError && (e.status === 403 || e.status === 404)) throw new CantUse(`${acct.google_email} can't add files to the Joint Pack Photos folder (it needs to be shared with them as an editor).`)
+    throw new CantUse(e instanceof Error ? e.message : String(e))
   }
+  return { token, googleEmail: acct.google_email }
+}
 
+/** Uploads the photos into Joint Pack Photos / <Asset> with this token. */
+async function putPhotos(token: string, folderId: string, building: string, asset: string, jp: string, photos: Array<{ side?: string; base64?: string }>) {
   const groupName = clean([building, asset, jp].join(' - '))
   const assetFolder = await getOrCreateFolder(token, folderId, clean(asset))
   const results: Array<{ side: string; url: string }> = []
@@ -209,7 +219,7 @@ async function upload(db: SupabaseClient, caller: { email: string }, body: Uploa
     // theirs, in a My Drive folder) leaves it in place; the sheet points at the new photo either way.
     for (const old of await findChildren(token, assetFolder.id, fileName, false)) {
       if (old.capabilities?.canTrash === false) {
-        notes.push(`The earlier ${side} photo was left in the folder because your account can't remove it.`)
+        notes.push(`The earlier ${side} photo was left in the folder because this account can't remove it.`)
         continue
       }
       await drive(token, `/files/${encodeURIComponent(old.id)}?supportsAllDrives=true`, { method: 'PATCH', body: JSON.stringify({ trashed: true }) }).catch(() => {
@@ -219,8 +229,44 @@ async function upload(db: SupabaseClient, caller: { email: string }, body: Uploa
     const file = await uploadJpeg(token, assetFolder.id, fileName, decodeBase64(String(p.base64 ?? '')))
     results.push({ side, url: `https://drive.google.com/file/d/${file.id}/view` })
   }
-  await db.from('arcapp_google_drive_accounts').update({ last_used_at: new Date().toISOString(), last_error: null }).eq('email', caller.email)
-  return json({ results, folderUrl: assetFolder.webViewLink ?? `https://drive.google.com/drive/folders/${assetFolder.id}`, notes })
+  return { results, notes, folderUrl: assetFolder.webViewLink ?? `https://drive.google.com/drive/folders/${assetFolder.id}` }
+}
+
+async function upload(db: SupabaseClient, caller: { email: string }, body: UploadBody): Promise<Response> {
+  const folderId = String(body.folderId ?? '').trim()
+  const building = String(body.building ?? '').trim()
+  const asset = String(body.asset ?? '').trim()
+  const jp = String(body.jointPackNumber ?? '').trim()
+  const photos = Array.isArray(body.photos) ? body.photos : []
+  if (!folderId || !building || !asset || !jp || !photos.length) return json({ error: 'folderId, building, asset, jointPackNumber and photos are required.' }, 400)
+  if (photos.some((p) => !SIDES.includes(String(p.side)))) return json({ error: 'Each photo needs a side of Top, Side or Bottom.' }, 400)
+
+  // 1. The photographer's own Google account, so Drive records their email as the creator.
+  let ownProblem = ''
+  let ownNotStored = false
+  try {
+    const own = await tokenFor(db, caller.email, folderId)
+    const out = await putPhotos(own.token, folderId, building, asset, jp, photos)
+    await db.from('arcapp_google_drive_accounts').update({ last_used_at: new Date().toISOString(), last_error: null }).eq('email', caller.email)
+    return json({ ...out, savedAs: own.googleEmail, asUser: true })
+  } catch (e) {
+    ownProblem = e instanceof Error ? e.message : String(e)
+    ownNotStored = e instanceof CantUse && e.notStored
+  }
+
+  // 2. ARC-644: the fallback account, so the photos aren't lost.
+  if (caller.email !== FALLBACK_EMAIL) {
+    try {
+      const fb = await tokenFor(db, FALLBACK_EMAIL, folderId)
+      const out = await putPhotos(fb.token, folderId, building, asset, jp, photos)
+      await db.from('arcapp_google_drive_accounts').update({ last_used_at: new Date().toISOString() }).eq('email', FALLBACK_EMAIL)
+      return json({ ...out, savedAs: fb.googleEmail, asUser: false, notes: ownNotStored ? out.notes : [`Saved with ${fb.googleEmail}'s Google Drive because yours couldn't be used: ${ownProblem}`, ...out.notes] })
+    } catch (e) {
+      ownProblem += ` The fallback account (${FALLBACK_EMAIL}) couldn't be used either: ${e instanceof Error ? e.message : String(e)}`
+    }
+  }
+  // 3. The app falls back to the Apps Script.
+  return json({ error: ownProblem, code: 'drive_failed' }, 409)
 }
 
 // ---------------------------------------------------------------------------

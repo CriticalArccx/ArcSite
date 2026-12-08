@@ -898,44 +898,31 @@ async function sendJointPackPhotos(params: LogJointPackPhotosParams): Promise<Jo
   const pack = { building: params.building, asset: params.asset, jointPackNumber: params.jointPackNumber }
 
   // With the person's own Google account, so Drive records their email as the file's creator.
+  // The function falls back to the fallback account itself (ARC-644).
   const uploadOwn = () =>
-    invokeGoogleDrive<{ results: Array<{ side: string; url: string }>; notes?: string[] }>({
+    invokeGoogleDrive<{ results: Array<{ side: string; url: string }>; notes?: string[]; asUser?: boolean }>({
       action: 'upload',
       folderId: folderId.trim(),
       ...pack,
       photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
     }).catch((e: GoogleDriveError) => e)
-  let own = await uploadOwn()
-  // No Drive access stored yet: if this tab still has the tokens from Google sign-in, store them
-  // now and try once more.
-  let storeProblem: string | null = null
-  if (own instanceof GoogleDriveError && own.code === 'not_connected') {
-    storeProblem = await storeDriveFromCurrentSession()
-    if (!storeProblem) own = await uploadOwn()
-  }
+  const own = await uploadOwn()
   if (!(own instanceof Error)) {
     // The photos are in Drive; the sheet still needs the links.
     await postJointPackScript({ action: 'recordPhotos', ...pack, photos: own.results })
-    return { results: own.results, asUser: true, notes: own.notes ?? [] }
+    return { results: own.results, asUser: own.asUser !== false, notes: own.notes ?? [] }
   }
-  // Not connected, no access to the folder, or Drive refused: nothing is saved, so a photo never
-  // lands in Drive without its photographer's email. The photos stay queued to try again.
-  if (own.code === 'not_connected') {
-    const why = storeProblem && storeProblem !== 'no Google sign-in tokens in this session' ? ` (Saving your Google Drive access failed: ${storeProblem})` : ''
-    throw new Error(
-      `${own.message}${why} Sign out of ArcSite, sign back in with "Continue with Google" and allow Google Drive when Google asks. Your photos stay queued until then.`,
-    )
-  }
-  if (own.code !== 'unavailable') throw own
 
-  // The google-drive function isn't set up yet: the Apps Script uploads, as it always has.
+  // ARC-644: neither the person's own Drive nor the fallback account worked (or the function isn't
+  // set up). Never lose the photos: the Apps Script uploads them as its owner.
+  const notes = own.code === 'unavailable' ? [] : [`Saved through the shared ArcSite account because Google Drive couldn't be used: ${own.message}`]
   const viaScript = await postJointPackScript({
     action: 'logPhotos',
     ...pack,
     folderId: folderId.trim(),
     photos: params.photos.map((p) => ({ side: p.side, base64: p.dataUrl })),
   })
-  return { results: viaScript.results, asUser: false, notes: [] }
+  return { results: viaScript.results, asUser: false, notes }
 }
 export function useLogJointPackPhotos() {
   return useApiFn(logJointPackPhotos)
@@ -2689,23 +2676,6 @@ export async function storeGoogleDriveFromSignIn(accessToken: string, refreshTok
   const r = await invokeGoogleDrive<{ ok?: boolean; skipped?: string }>({ action: 'store', accessToken, refreshToken })
   if (r && r.ok === false && r.skipped) throw new GoogleDriveError(r.skipped, 'not_connected')
   storedDriveTokens.add(refreshToken)
-}
-
-/**
- * ARC-642: the Google tokens from this tab's sign-in, if Supabase still holds them, handed to the
- * google-drive function again. Returns null when that worked, otherwise why it didn't.
- */
-async function storeDriveFromCurrentSession(): Promise<string | null> {
-  const { data } = await supabase.auth.getSession()
-  const s = data.session
-  if (!s?.provider_token || !s.provider_refresh_token) return 'no Google sign-in tokens in this session'
-  storedDriveTokens.delete(s.provider_refresh_token)
-  try {
-    await storeGoogleDriveFromSignIn(s.provider_token, s.provider_refresh_token)
-    return null
-  } catch (e) {
-    return e instanceof Error ? e.message : String(e)
-  }
 }
 
 // ---------------------------------------------------------------------------
