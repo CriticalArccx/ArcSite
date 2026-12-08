@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import type { User as SupabaseUser } from '@supabase/supabase-js'
 import { supabase } from './supabaseClient'
 import type { UserRole } from './api'
+import { storeGoogleDriveFromSignIn } from './api'
 import { CURRENT_PROJECT, PROJECTS, isProjectKey, setCurrentProject } from './project'
 import type { ProjectKey } from './project'
 
@@ -183,8 +184,15 @@ export function useCurrentUser(): {
     }
 
     supabase.auth.getSession().then(({ data }) => void applySession(data.session?.user ?? null))
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       void applySession(session?.user ?? null)
+      // ARC-640: Google sign-in also asks for Drive access (see signInWithGoogle). Google's refresh
+      // token is only in the session right after that redirect, so hand it to the google-drive
+      // function now; it checks the token belongs to this person and this app before keeping it.
+      // Best effort: if it fails, the Joint Packs page still offers "Connect Google Drive".
+      if (event === 'SIGNED_IN' && session?.provider_token && session.provider_refresh_token) {
+        void storeGoogleDriveFromSignIn(session.provider_token, session.provider_refresh_token).catch(() => {})
+      }
     })
 
     return () => {
@@ -219,7 +227,14 @@ export function useCurrentUser(): {
     setAuthError(null)
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: window.location.origin },
+      options: {
+        redirectTo: window.location.origin,
+        // ARC-640: ask for Google Drive at sign-in too, so Joint Pack photos can be created by the
+        // person's own Google account without a separate "Connect Google Drive" step. Offline
+        // access makes Google return a refresh token the first time someone approves it.
+        scopes: 'https://www.googleapis.com/auth/drive',
+        queryParams: { access_type: 'offline', include_granted_scopes: 'true' },
+      },
     })
     return { error: error?.message ?? null }
   }, [])
