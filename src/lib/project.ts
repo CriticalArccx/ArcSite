@@ -1,6 +1,6 @@
 /**
- * Which LaunchPad project (site) ArcSite is currently scoped to — STY4 (Phoenix DC3) or SANNT1B
- * (SAN-NT1B), both already-existing `launchpad_projects` rows with their own Sheet-backed tables
+ * Which LaunchPad project (site) ArcSite is currently scoped to — STY4, SAN-NT1B or RSE1A,
+ * each an already-existing `launchpad_projects` row with its own Sheet-backed tables
  * and Apps Script deployment. Read once at module load and treated as immutable for the page's
  * lifetime — switching projects (setCurrentProject) writes the choice to localStorage and reloads
  * the page, rather than trying to make every fetch/hook in the app reactive to a live project
@@ -14,7 +14,7 @@ export type ProjectKey = 'STY4' | 'SANNT1B' | 'RSE1A'
 
 /** `siteName` is the site's friendly name shown next to the key in the header and project picker. */
 export const PROJECTS: Array<{ key: ProjectKey; label: string; siteName: string }> = [
-  { key: 'STY4', label: 'STY4', siteName: 'Phoenix DC3' },
+  { key: 'STY4', label: 'STY4', siteName: '' },
   { key: 'SANNT1B', label: 'SAN-NT1B', siteName: '' },
   { key: 'RSE1A', label: 'RSE1A', siteName: '' },
 ]
