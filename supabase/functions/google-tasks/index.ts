@@ -47,7 +47,11 @@ const SUPABASE_URL = env('SUPABASE_URL')
 const CLIENT_ID = env('GOOGLE_CLIENT_ID')
 const CLIENT_SECRET = env('GOOGLE_CLIENT_SECRET')
 const SYNC_SECRET = env('GOOGLE_TASKS_SYNC_SECRET')
-const APP_ORIGINS = env('APP_ORIGINS')
+// ArcSite addresses allowed to come back to after Google's approval screen. The first is the live
+// site (also used for links back into ArcSite); the second covers Vercel preview deployments.
+// An APP_ORIGINS secret, if set, replaces this list.
+const DEFAULT_APP_ORIGINS = 'https://arc-app-umber.vercel.app,https://*-cbaldwin-oss-projects.vercel.app'
+const APP_ORIGINS = (env('APP_ORIGINS') || DEFAULT_APP_ORIGINS)
   .split(',')
   .map((s) => s.trim().replace(/\/+$/, ''))
   .filter(Boolean)
@@ -448,7 +452,7 @@ Deno.serve(async (req) => {
       return json({ configured, connected: Boolean(data), googleEmail: data?.google_email ?? null, lastSyncAt: data?.last_sync_at ?? null, lastError: data?.last_error ?? null })
     }
     case 'connect': {
-      if (!configured) return json({ error: "Google Tasks isn't set up yet (the google-tasks function needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and APP_ORIGINS)." }, 400)
+      if (!configured) return json({ error: "Google Tasks isn't set up yet (the google-tasks function needs the GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET secrets)." }, 400)
       const params = new URLSearchParams({
         client_id: CLIENT_ID,
         redirect_uri: REDIRECT_URI,

@@ -768,6 +768,15 @@ extra goes in the sheet or the file.
 Google tokens live in `arcapp_google_drive_accounts` (RLS on, no policies). The browser never sees
 them.
 
+**Asked at sign-in (ARC-640).** "Continue with Google" also asks for Google Drive access. Right after
+that sign-in, the app hands Google's refresh token to the `google-drive` function (`store`). The
+function checks with Google that the token was issued to this app, for this person, with Drive
+access, and only then keeps it. So most people never see the Joint Packs "Connect Google Drive" box.
+That box stays for magic-link sign-ins, for anyone who unticked Drive, and for anyone whose
+approval predates this. **This only works when the `google-drive` function's `GOOGLE_CLIENT_ID` /
+`GOOGLE_CLIENT_SECRET` are the same OAuth client as Supabase → Authentication → Providers →
+Google.**
+
 ### Setup, once
 
 1. **Apps Script**: paste the current `apps-script/joint-pack-photos/Code.gs` and deploy a new

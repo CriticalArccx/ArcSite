@@ -17,6 +17,11 @@
 //   POST {action:'connect', returnTo}  signed-in user → { url } of Google's consent screen
 //   GET  /google-drive/callback        Google redirects here after consent
 //   POST {action:'status'}             signed-in user → whether they're connected
+//   POST {action:'store', accessToken, refreshToken}
+//                                      signed-in user, right after Google sign-in → keeps the Drive
+//                                      access they approved there (ARC-640). Only works when this
+//                                      function uses the same OAuth client as Supabase's Google
+//                                      sign-in provider.
 //   POST {action:'disconnect'}         signed-in user → revokes and forgets the token
 //   POST {action:'upload', folderId, building, asset, jointPackNumber, photos:[{side, base64}]}
 //                                      signed-in, connected user → { results:[{side,url}], folderUrl }
@@ -25,7 +30,7 @@
 // Every other action checks the caller's session itself (see getCaller).
 //   supabase functions deploy google-drive --no-verify-jwt
 // Secrets (the same OAuth client as google-tasks; add this function's callback URL to it):
-//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APP_ORIGINS
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (APP_ORIGINS optional; see DEFAULT_APP_ORIGINS)
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 
@@ -46,7 +51,11 @@ const env = (k: string) => (Deno.env.get(k) ?? '').trim()
 const SUPABASE_URL = env('SUPABASE_URL')
 const CLIENT_ID = env('GOOGLE_CLIENT_ID')
 const CLIENT_SECRET = env('GOOGLE_CLIENT_SECRET')
-const APP_ORIGINS = env('APP_ORIGINS')
+// ArcSite addresses allowed to come back to after Google's approval screen. The first is the live
+// site (also used for links back into ArcSite); the second covers Vercel preview deployments.
+// An APP_ORIGINS secret, if set, replaces this list.
+const DEFAULT_APP_ORIGINS = 'https://arc-app-umber.vercel.app,https://*-cbaldwin-oss-projects.vercel.app'
+const APP_ORIGINS = (env('APP_ORIGINS') || DEFAULT_APP_ORIGINS)
   .split(',')
   .map((s) => s.trim().replace(/\/+$/, ''))
   .filter(Boolean)
@@ -336,7 +345,7 @@ Deno.serve(async (req) => {
         return json({ configured, connected: Boolean(data), googleEmail: data?.google_email ?? null, lastError: data?.last_error ?? null })
       }
       case 'connect': {
-        if (!configured) return json({ error: "Google Drive isn't set up yet (the google-drive function needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and APP_ORIGINS)." }, 400)
+        if (!configured) return json({ error: "Google Drive isn't set up yet (the google-drive function needs the GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET secrets)." }, 400)
         const params = new URLSearchParams({
           client_id: CLIENT_ID,
           redirect_uri: REDIRECT_URI,
@@ -348,6 +357,31 @@ Deno.serve(async (req) => {
           state: await makeState(caller.email, String(body.returnTo ?? '')),
         })
         return json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${params}` })
+      }
+      case 'store': {
+        // The tokens come from the browser, so check them with Google before keeping anything:
+        // issued to this app, for this person, with Drive access.
+        if (!configured) return json({ error: 'Google Drive is not configured.', code: 'unavailable' }, 409)
+        const accessToken = String((body as { accessToken?: string }).accessToken ?? '')
+        const refreshToken = String((body as { refreshToken?: string }).refreshToken ?? '')
+        if (!accessToken || !refreshToken) return json({ error: 'accessToken and refreshToken are required.' }, 400)
+        const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`)
+        const info = (await res.json().catch(() => ({}))) as { aud?: string; email?: string; scope?: string }
+        if (!res.ok) return json({ error: 'Google did not accept the sign-in token.' }, 400)
+        if (info.aud !== CLIENT_ID) return json({ error: "Google sign-in uses a different OAuth client than this function's GOOGLE_CLIENT_ID.", code: 'client_mismatch' }, 409)
+        if (String(info.email ?? '').toLowerCase() !== caller.email) return json({ error: 'That Google account is not the one signed in to ArcSite.' }, 403)
+        if (!String(info.scope ?? '').split(' ').includes('https://www.googleapis.com/auth/drive')) return json({ ok: false, skipped: 'Drive access was not approved.' })
+        // The refresh token must belong to the same grant; a refresh proves it works.
+        await tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken })
+        const up = await db.from('arcapp_google_drive_accounts').upsert({
+          email: caller.email,
+          google_email: caller.email,
+          refresh_token: refreshToken,
+          connected_at: new Date().toISOString(),
+          last_error: null,
+        })
+        if (up.error) throw new Error(up.error.message)
+        return json({ ok: true })
       }
       case 'disconnect': {
         const { data: acct } = await db.from('arcapp_google_drive_accounts').select('refresh_token').eq('email', caller.email).maybeSingle()

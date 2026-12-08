@@ -2672,6 +2672,11 @@ export async function connectGoogleDrive(): Promise<void> {
   window.location.assign(url)
 }
 
+/** ARC-640: right after Google sign-in, keep the Drive access the person approved there. */
+export async function storeGoogleDriveFromSignIn(accessToken: string, refreshToken: string): Promise<void> {
+  await invokeGoogleDrive({ action: 'store', accessToken, refreshToken })
+}
+
 export async function disconnectGoogleDrive(): Promise<void> {
   await invokeGoogleDrive({ action: 'disconnect' })
 }
