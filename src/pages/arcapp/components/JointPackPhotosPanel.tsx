@@ -12,7 +12,6 @@ import ModuleSettingsSection from './ModuleSettingsSection'
 import { Field } from './SettingsControls'
 import FilterButtonGroup, { ALL, toggleFilterValue } from './FilterButtonGroup'
 import AssetPicker from './AssetPicker'
-import GoogleDriveConnect from './GoogleDriveConnect'
 import { GBoard, GCards } from './siteLoggingUi'
 import type { GCol, GItem } from './siteLoggingUi'
 import './siteLogging.css'
@@ -196,8 +195,6 @@ export default function JointPackPhotosPanel() {
           Saved in Drive in one folder per asset: Joint Pack Photos / Asset
         </span>
       </div>
-
-      <GoogleDriveConnect />
 
       {!hasFolder && (
         <Notice warn>

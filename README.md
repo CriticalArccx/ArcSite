@@ -754,47 +754,42 @@ each photo is created in Drive by the photographer's own Google account, so Driv
 (Activity, "Created by") shows their email. That is the only record of who took a photo: nothing
 extra goes in the sheet or the file.
 
-- Each person clicks **Connect Google Drive** on the Joint Packs page and approves access, once.
+- **Drive access is asked for at sign-in, nowhere else (ARC-640/641).** "Continue with Google"
+  also asks the person to allow Google Drive. Right after that sign-in, the app hands Google's
+  refresh token to the `google-drive` function (`store`). The function checks with Google that
+  the token was issued to this app, for this person, with Drive access, and only then keeps it.
 - Saving uploads the photos with their account (the `google-drive` Edge Function) into Joint Pack
   Photos / Asset, as before. The Apps Script then only writes the links into the sheet
   (`recordPhotos`).
-- **Saving needs the connection.** Someone who hasn't connected is asked to connect first, and
-  their photos stay queued. This way no photo lands in Drive without its photographer's email.
+- **Saving needs that access.** Someone without it (signed in with a magic link, unticked Drive,
+  or last signed in before this) is told to sign out and sign back in with Google, and their
+  photos stay queued. This way no photo lands in Drive without its photographer's email.
 - **Their Google account needs edit access to the Joint Pack Photos folder.** Share it with the
   site team, or with a Google Group they're in. Without access, the save is refused with that
   message and the photos stay queued.
-- **Disconnect** revokes ArcSite's access to their Drive.
 
 Google tokens live in `arcapp_google_drive_accounts` (RLS on, no policies). The browser never sees
 them.
-
-**Asked at sign-in (ARC-640).** "Continue with Google" also asks for Google Drive access. Right after
-that sign-in, the app hands Google's refresh token to the `google-drive` function (`store`). The
-function checks with Google that the token was issued to this app, for this person, with Drive
-access, and only then keeps it. So most people never see the Joint Packs "Connect Google Drive" box.
-That box stays for magic-link sign-ins, for anyone who unticked Drive, and for anyone whose
-approval predates this. **This only works when the `google-drive` function's `GOOGLE_CLIENT_ID` /
-`GOOGLE_CLIENT_SECRET` are the same OAuth client as Supabase → Authentication → Providers →
-Google.**
 
 ### Setup, once
 
 1. **Apps Script**: paste the current `apps-script/joint-pack-photos/Code.gs` and deploy a new
    version of the existing deployment, so the URL stays the same. `recordPhotos` is new.
 2. **Table**: run `supabase/google-drive.sql`.
-3. **Google Cloud** (the same project and OAuth client as Google Tasks):
+3. **Secrets**: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to **the same OAuth client as
+   Supabase → Authentication → Providers → Google**. The tokens from sign-in belong to that client,
+   so any other client fails.
+4. **Google Cloud**, in the project that owns that client:
    - Enable the **Google Drive API**.
-   - On the OAuth consent screen, add the scopes `profile` and `https://www.googleapis.com/auth/drive`.
-     Full Drive access is needed because the photos go into a folder ArcSite didn't create. With
-     user type **Internal**, Google doesn't need to review it.
-   - On the OAuth client, add the redirect URI
-     `https://<project-ref>.supabase.co/functions/v1/google-drive/callback`.
-4. **Deploy**: `supabase functions deploy google-drive --no-verify-jwt`. It uses the same
-   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `APP_ORIGINS` secrets as `google-tasks`.
-5. **Drive**: share the Joint Pack Photos folder with the site team as editors.
+   - On the consent screen (Google Auth Platform → Data Access), add the scope
+     `https://www.googleapis.com/auth/drive`. Full Drive access is needed because the photos go
+     into a folder ArcSite didn't create. With user type **Internal** (Audience), Google doesn't
+     need to review it.
+5. **Deploy**: `supabase functions deploy google-drive --no-verify-jwt`.
+6. **Drive**: share the Joint Pack Photos folder with the site team as editors.
+7. **Everyone signs out and back in with Google once**, and allows Drive.
 
-Until the function is deployed and configured, the Connect box doesn't appear and the Apps Script
-saves photos exactly as before.
+Until the function is deployed and configured, the Apps Script saves photos exactly as before.
 
 ## Load speed — shared requests (ARC-321)
 

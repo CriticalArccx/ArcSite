@@ -133,7 +133,7 @@ export default function SignInPage({ loading, authError, onGoogle, onEmail, onCl
               <div className="stack" style={{ gap: 20, padding: 12 }}>
                 <div className="stack-s" style={{ gap: 4 }}>
                   <h2 style={{ margin: 0, fontSize: 32, fontWeight: 600, lineHeight: 1.5 }}>Sign in</h2>
-                  <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: 'var(--neutrals-lightmode-light-mode-Textsecondary)' }}>Use your CriticalArc Google account.</p>
+                  <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: 'var(--neutrals-lightmode-light-mode-Textsecondary)' }}>Use your CriticalArc Google account. Google will also ask to allow Google Drive, so joint pack photos you take are saved under your account.</p>
                 </div>
                 <button type="button" className="btn btn-primary" style={{ width: '100%', minHeight: 48 }} disabled={busy} onClick={() => void handleGoogle()}>
                   Continue with Google
