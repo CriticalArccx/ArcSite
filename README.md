@@ -274,8 +274,15 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   at all — there's nothing to show for an outstanding one. Plain page state, not a persisted
   setting, same as the search box next to it: it's a personal view preference that resets when you
   leave the page, not project configuration.
-- **Logging a photo** compresses it client-side (`compressImageFile` in `utils.ts` — downscaled to
-  1600px, JPEG ~0.82 quality, to keep uploads fast on-site) then POSTs it to the Apps Script, which
+- **Photo resolution and quality check (ARC-652).** The in-page camera asks for the camera's
+  highest resolution (ideal 4096×3072; without it browsers give 640×480). Where the browser has
+  `ImageCapture` (Chrome/Android) it takes a full-resolution still instead of a video frame.
+  Photos are kept up to 4032px at JPEG 0.92 (`photoQuality.ts`). The camera's resolution shows
+  under the preview. Straight after each photo (camera or "Upload files"), `checkPhoto` looks for
+  blur, too dark, too bright and low resolution. If it finds any, the camera shows the photo with
+  **Retake** or **Keep it**; uploads show a warning under the thumbnails. The thresholds are
+  constants at the top of `photoQuality.ts`.
+- **Logging a photo** encodes it client-side (see above) then POSTs it to the Apps Script, which
   uploads it to Drive (via `DriveApp`, running as the script's own account — no per-user Google
   Drive permission needed) into the folder ID set in the **Joint Packs page's own Settings
   drawer**, named
