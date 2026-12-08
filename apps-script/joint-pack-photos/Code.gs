@@ -30,6 +30,11 @@
  *      empty). Moving a Drive file keeps its link, so the links in the sheet keep working. It is
  *      safe to run again.
  *
+ * Who took the photos (ARC-638): once the google-drive Edge Function is set up, ArcSite uploads
+ * each photo with the photographer's own Google account, so Drive's history shows their email,
+ * and calls recordPhotos here only to write the links into the sheet. logPhotos (upload by this
+ * script, as its owner) is what ArcSite uses until that function is set up.
+ *
  * Expects two tabs on this spreadsheet:
  *   "Joint Packs": columns Building, Asset, Joint Pack #, Top, Side, Bottom
  *   "Settings":    column A, a "Joint Pack Assets" header, then one asset name per row
@@ -53,6 +58,7 @@ function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents);
     if (body.action === 'logPhotos') return respond(logPhotos(body));
+    if (body.action === 'recordPhotos') return respond(recordPhotos(body));
     return respond({ status: 'error', error: 'Unknown action: ' + body.action });
   } catch (err) {
     return respond({ status: 'error', error: String(err && err.message ? err.message : err) });
@@ -119,11 +125,7 @@ function logPhotos(body) {
   const groupFolder = getOrCreateSubfolder(photosFolder, assetFolderName(asset));
 
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOINT_PACK_SHEET_NAME);
-  let rowIndex = findRow(sheet, building, asset, jpNumber);
-  if (!rowIndex) {
-    sheet.appendRow([building, asset, jpNumber, '', '', '']);
-    rowIndex = sheet.getLastRow();
-  }
+  const rowIndex = rowFor(sheet, building, asset, jpNumber);
 
   const results = [];
   photos.forEach((p) => {
@@ -133,7 +135,14 @@ function logPhotos(body) {
 
     const fileName = groupName + ' - ' + side + '.jpg';
     const earlier = groupFolder.getFilesByName(fileName);
-    while (earlier.hasNext()) earlier.next().setTrashed(true);
+    while (earlier.hasNext()) {
+      // A photo someone uploaded with their own account may not be this account's to trash.
+      try {
+        earlier.next().setTrashed(true);
+      } catch (err) {
+        /* leave it; the sheet points at the new photo */
+      }
+    }
 
     const bytes = Utilities.base64Decode(stripDataUrlPrefix(String(p.base64 || '')));
     const file = groupFolder.createFile(Utilities.newBlob(bytes, 'image/jpeg', fileName));
@@ -144,6 +153,51 @@ function logPhotos(body) {
   });
 
   return { status: 'ok', row: rowIndex, folderUrl: groupFolder.getUrl(), results };
+}
+
+/**
+ * body: { building, asset, jointPackNumber, photos: [{ side: 'Top'|'Side'|'Bottom', url }] }
+ * For photos ArcSite already uploaded to Drive with the photographer's own Google account: writes
+ * each link into the matching Top/Side/Bottom cell, adding the row if needed.
+ */
+function recordPhotos(body) {
+  const building = String(body.building || '').trim();
+  const asset = String(body.asset || '').trim();
+  const jpNumber = String(body.jointPackNumber || '').trim();
+  const photos = body.photos || [];
+  if (!building || !asset || !jpNumber) throw new Error('building, asset, and jointPackNumber are required.');
+  if (!photos.length) throw new Error('No photos included.');
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOINT_PACK_SHEET_NAME);
+  const rowIndex = rowFor(sheet, building, asset, jpNumber);
+  const results = [];
+  photos.forEach((p) => {
+    const side = String(p.side || '').trim();
+    const col = SIDE_COLUMNS[side];
+    const url = String(p.url || '').trim();
+    if (!col) throw new Error('Unknown side: ' + side);
+    if (!/^https:\/\/drive\.google\.com\//.test(url)) throw new Error('Not a Google Drive link: ' + url);
+    sheet.getRange(rowIndex, col).setValue(url);
+    results.push({ side, url });
+  });
+  return { status: 'ok', row: rowIndex, results };
+}
+
+/** The sheet row for this joint pack, appended if it isn't there yet. A script lock stops two
+ * saves for a new joint pack at the same moment from adding it twice. */
+function rowFor(sheet, building, asset, jpNumber) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    let rowIndex = findRow(sheet, building, asset, jpNumber);
+    if (!rowIndex) {
+      sheet.appendRow([building, asset, jpNumber, '', '', '']);
+      rowIndex = sheet.getLastRow();
+    }
+    return rowIndex;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /** "Building - Asset - Joint Pack #", with characters Drive names shouldn't contain replaced. */
