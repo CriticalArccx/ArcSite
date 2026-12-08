@@ -2675,6 +2675,11 @@ async function invokeGoogleDrive<T>(body: Record<string, unknown>): Promise<T> {
   return data as T
 }
 
+/** Whether the signed-in person has Google Drive access stored (configured=false: not set up). */
+export function getGoogleDriveStatus(): Promise<{ configured: boolean; connected: boolean }> {
+  return invokeGoogleDrive({ action: 'status' })
+}
+
 /** Refresh tokens already handed to the google-drive function in this tab, so each is sent once. */
 const storedDriveTokens = new Set<string>()
 
