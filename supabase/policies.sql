@@ -380,6 +380,16 @@ $$;
 
 GRANT EXECUTE ON FUNCTION arcapp_authorized_users_directory() TO authenticated;
 
+-- APPLIED 2026-12-07 (ARC-639) — each signed-in person can read their OWN row. The sign-in gate
+-- (src/lib/useCurrentUser.ts) reads the signed-in email's name/role/allowed_projects straight from
+-- this table, and "authorized_users_select_admins" alone returned nothing for editors, so every
+-- editor was signed straight back out with "isn't authorized for ArcSite yet". This exposes only
+-- the caller's own row; other people's rows stay admin-only, and writes stay admin-only.
+DROP POLICY IF EXISTS "authorized_users_select_own" ON arcapp_authorized_users;
+CREATE POLICY "authorized_users_select_own" ON arcapp_authorized_users
+  FOR SELECT TO authenticated
+  USING (lower(email) = lower(auth.jwt() ->> 'email'));
+
 
 -- =============================================================================
 -- APPLIED — arcapp_lessons_learned (requested 2026-11-03). Same "viewable without signing in,
