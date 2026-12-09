@@ -14,10 +14,48 @@ import FilterButtonGroup, { ALL, toggleFilterValue } from './FilterButtonGroup'
 import AssetPicker from './AssetPicker'
 import { GBoard, GCards } from './siteLoggingUi'
 import type { GCol, GItem } from './siteLoggingUi'
+import { PHOTO_MAX_DIM, PHOTO_QUALITY, checkPhoto, toJpeg } from '../photoQuality'
 import './siteLogging.css'
 
-const MAX_CAPTURE_DIM = 1600
-const CAPTURE_QUALITY = 0.82
+/** ImageCapture (Chrome/Android): a full-resolution still from the camera, not a video frame. */
+type ImageCaptureLike = {
+  takePhoto(settings?: { imageWidth?: number; imageHeight?: number }): Promise<Blob>
+  getPhotoCapabilities?(): Promise<{ imageWidth?: { max?: number }; imageHeight?: { max?: number } }>
+}
+const ImageCaptureCtor = (globalThis as unknown as { ImageCapture?: new (track: MediaStreamTrack) => ImageCaptureLike }).ImageCapture
+
+/**
+ * ARC-652: ask for the camera's highest resolution. `ideal` never fails: the browser gives the
+ * closest it has (often 4032x3024 or 3840x2160 on an iPad's back camera, instead of the 640x480
+ * it gives when no size is asked for).
+ */
+const CAMERA_CONSTRAINTS: MediaTrackConstraints = {
+  facingMode: { ideal: 'environment' },
+  width: { ideal: 4096 },
+  height: { ideal: 3072 },
+}
+
+/** The photo to take: a full-resolution still where the browser can, otherwise the video frame. */
+async function takeStill(video: HTMLVideoElement, track: MediaStreamTrack | undefined): Promise<string> {
+  if (ImageCaptureCtor && track) {
+    try {
+      const ic = new ImageCaptureCtor(track)
+      const caps = await ic.getPhotoCapabilities?.().catch(() => undefined)
+      const w = caps?.imageWidth?.max
+      const h = caps?.imageHeight?.max
+      const blob = await ic.takePhoto(w && h ? { imageWidth: w, imageHeight: h } : undefined)
+      const bmp = await createImageBitmap(blob)
+      try {
+        return toJpeg(bmp, bmp.width, bmp.height)
+      } finally {
+        bmp.close()
+      }
+    } catch {
+      // Fall through to the video frame.
+    }
+  }
+  return toJpeg(video, video.videoWidth, video.videoHeight)
+}
 
 const SIDES: JointPackSide[] = ['Top', 'Side', 'Bottom']
 // Every row in the sheet takes whichever building its own existing rows already use — this is
@@ -506,9 +544,16 @@ function JointPackRowItem({
   const [pending, setPending] = useState<Pending>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  /** ARC-652: what the quality check found in each queued photo. */
+  const [warnings, setWarnings] = useState<Partial<Record<JointPackSide, string[]>>>({})
   const urls = sideUrls(row)
 
   function setPendingSide(side: JointPackSide, dataUrl: string | null) {
+    setWarnings((w) => {
+      const next = { ...w }
+      delete next[side]
+      return next
+    })
     setPending((p) => {
       const next = { ...p }
       if (dataUrl) next[side] = dataUrl
@@ -520,8 +565,11 @@ function JointPackRowItem({
   async function pickFile(side: JointPackSide, file: File | null) {
     if (!file) return
     try {
-      setPendingSide(side, await compressImageFile(file))
+      const dataUrl = await compressImageFile(file, PHOTO_MAX_DIM, PHOTO_QUALITY)
+      setPendingSide(side, dataUrl)
       setError('')
+      const { problems } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[] }))
+      if (problems.length) setWarnings((w) => ({ ...w, [side]: problems }))
     } catch (err) {
       setError('Could not read that photo: ' + (err instanceof Error ? err.message : String(err)))
     }
@@ -543,6 +591,7 @@ function JointPackRowItem({
       const photos = entries.map(([side, dataUrl]) => ({ side, dataUrl }))
       const r = await logFn.trigger({ building, asset, jointPackNumber: row.jointPackNumber, photos }).result
       setPending({})
+      setWarnings({})
       // Saved; anything else worth knowing (e.g. an earlier photo that couldn't be removed).
       if (r.notes.length) setError(r.notes.join(' '))
       onLogged()
@@ -579,6 +628,11 @@ function JointPackRowItem({
           <PhotoSlot key={side} side={side} url={urls[side]} queued={pending[side]} alt={`${asset} ${row.jointPackNumber} ${side}`} onRemoveQueued={() => setPendingSide(side, null)} />
         ))}
       </div>
+      {SIDES.filter((s) => warnings[s]?.length).map((s) => (
+        <span key={s} className="jp-warn" role="alert">
+          <b>{s} photo may need retaking.</b> {(warnings[s] ?? []).join(' ')} Choose it again to replace it, or remove it.
+        </span>
+      ))}
       <div className="row">
         <button type="button" className="mini-btn" onClick={onShoot}>
           <Icon name="camera" size={14} />
@@ -654,6 +708,10 @@ function JointPackCamera({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [savedMsg, setSavedMsg] = useState('')
+  const [taking, setTaking] = useState(false)
+  /** ARC-652: a photo the quality check flagged, waiting for Retake or Keep. */
+  const [review, setReview] = useState<{ key: string; side: JointPackSide; dataUrl: string; problems: string[] } | null>(null)
+  const [resolution, setResolution] = useState('')
 
   // Opening the camera from a specific joint pack points it there without restarting the stream.
   useEffect(() => {
@@ -688,16 +746,24 @@ function JointPackCamera({
         return
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        const stream = await navigator.mediaDevices
+          .getUserMedia({ video: CAMERA_CONSTRAINTS, audio: false })
+          // Some older browsers reject size hints outright: open the camera without them.
+          .catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }))
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop())
           return
         }
         streamRef.current = stream
+        const track = stream.getVideoTracks()[0]
+        // Keep refocusing as the camera moves, where the browser supports it (Chrome/Android).
+        await track?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => {})
         if (videoRef.current) {
           videoRef.current.srcObject = stream
           await videoRef.current.play()
           setReady(true)
+          const v = videoRef.current
+          if (v.videoWidth) setResolution(`${v.videoWidth} × ${v.videoHeight}`)
         }
       } catch (err) {
         setCameraError(err instanceof Error ? err.message : 'Could not open the camera.')
@@ -710,21 +776,35 @@ function JointPackCamera({
     }
   }, [])
 
-  function capture() {
+  async function capture() {
     const video = videoRef.current
-    if (!video || !video.videoWidth || !asset || !jp.trim()) return
-    const scale = Math.min(1, MAX_CAPTURE_DIM / Math.max(video.videoWidth, video.videoHeight))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
-    const c2d = canvas.getContext('2d')
-    if (!c2d) return
-    c2d.drawImage(video, 0, 0, canvas.width, canvas.height)
-    const dataUrl = canvas.toDataURL('image/jpeg', CAPTURE_QUALITY)
-    setQueue((p) => ({ ...p, [activeKey]: { ...p[activeKey], [side]: dataUrl } }))
+    if (!video || !video.videoWidth || !asset || !jp.trim() || taking) return
+    const key = activeKey
+    const shotSide = side
+    setTaking(true)
+    let dataUrl: string
+    try {
+      dataUrl = await takeStill(video, streamRef.current?.getVideoTracks()[0])
+    } catch (err) {
+      setError('Could not take the photo: ' + (err instanceof Error ? err.message : String(err)))
+      setTaking(false)
+      return
+    }
+    setQueue((p) => ({ ...p, [key]: { ...p[key], [shotSide]: dataUrl } }))
     setSavedMsg('')
-    const stillNeeded = SIDES.filter((s) => s !== side && !existing[s] && !pending[s])
+    const stillNeeded = SIDES.filter((s) => s !== shotSide && !existing[s] && !pending[s])
     if (stillNeeded.length) setSide(stillNeeded[0])
+    // ARC-652: check it straight away; a photo that looks wrong is offered for retaking.
+    const { problems } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[] }))
+    if (problems.length) setReview({ key, side: shotSide, dataUrl, problems })
+    setTaking(false)
+  }
+
+  function retake() {
+    if (!review) return
+    removeQueued(review.key, review.side)
+    if (review.key === activeKey) setSide(review.side)
+    setReview(null)
   }
 
   function removeQueued(key: string, s: JointPackSide) {
@@ -803,6 +883,28 @@ function JointPackCamera({
                   <span>Starting camera…</span>
                 </div>
               )}
+              {review && (
+                <div className="jp-cam-review" role="alertdialog" aria-labelledby="jp-review-title">
+                  <img src={review.dataUrl} alt={`The ${review.side.toLowerCase()} photo just taken`} />
+                  <div className="stack-s">
+                    <b id="jp-review-title">The {review.side.toLowerCase()} photo may need retaking</b>
+                    <ul>
+                      {review.problems.map((p) => (
+                        <li key={p}>{p}</li>
+                      ))}
+                    </ul>
+                    <div className="row">
+                      <button type="button" className="btn btn-primary" onClick={retake}>
+                        <Icon name="camera" size={16} />
+                        Retake
+                      </button>
+                      <button type="button" className="btn btn-outline" onClick={() => setReview(null)}>
+                        Keep it
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
               {/* Controls on the preview itself, so on an iPad (where the form stacks below the
                   video) the side and shutter are always in reach without scrolling. */}
               <div className="jp-cam-top">
@@ -829,7 +931,7 @@ function JointPackCamera({
                 <button
                   type="button"
                   className="jp-shutter"
-                  disabled={!ready || !asset || !jp.trim()}
+                  disabled={!ready || !asset || !jp.trim() || taking || Boolean(review)}
                   aria-label={`Take the ${side.toLowerCase()} photo`}
                   title={`Take the ${side.toLowerCase()} photo`}
                   onClick={capture}
@@ -842,7 +944,10 @@ function JointPackCamera({
               </div>
             </div>
           )}
-          <span className="muted">The live camera stays on while you pick the next shot. Tap the round button to take the selected side.</span>
+          <span className="muted">
+            The live camera stays on while you pick the next shot. Tap the round button to take the selected side. Each photo is checked for blur and lighting
+            straight after.{resolution ? ` Camera: ${resolution}.` : ''}
+          </span>
         </div>
 
         <div className="stack sl-form">

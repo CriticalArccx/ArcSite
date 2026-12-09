@@ -25,6 +25,13 @@
 .jp-shutter:active span{transform:scale(.88)}
 .jp-shutter:disabled{opacity:.4;cursor:not-allowed}
 .jp-cam-save{justify-self:end;min-height:44px}
+/* ARC-652: a just-taken photo the quality check flagged. */
+.jp-cam-review{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;width:min(92%,520px);display:grid;grid-template-columns:140px 1fr;gap:14px;align-items:start;padding:14px;border-radius:12px;background:rgba(20,23,24,.94);color:#fff;font:400 14px/1.45 'Roboto',sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.jp-cam-review img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px}
+.jp-cam-review ul{margin:0;padding-left:18px}
+.jp-cam-review .btn{min-height:44px}
+@media (max-width:520px){.jp-cam-review{grid-template-columns:1fr}}
+.jp-warn{color:#d64545;font:400 13px/1.45 'Roboto',sans-serif}
 
 /* A real photo inside the design's `.photo-ph` placeholder slot. */
 .sl-photo{position:relative;display:block;aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:var(--neutrals-lightmode-light-mode-Subtle);text-decoration:none}
