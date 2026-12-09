@@ -274,6 +274,13 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   at all — there's nothing to show for an outstanding one. Plain page state, not a persisted
   setting, same as the search box next to it: it's a personal view preference that resets when you
   leave the page, not project configuration.
+- **Full-screen camera (ARC-654).** The camera fills the screen. The preview takes most of it,
+  and the capture options sit in a column on the right: asset, Joint Pack #, side, Save, and the
+  queued photos. On narrow portrait phones they go below the preview. The button at the top left
+  of the preview (or **Change** next to the asset) opens a searchable asset list, which shows each
+  asset's sides done and queued. **Picking another asset saves the photos queued for the one
+  being left**, in the background. Closing the camera saves anything still queued first, and
+  stays open if a save fails. Saves run one at a time, so the same pack is never uploaded twice.
 - **Photo resolution and quality check (ARC-652).** The in-page camera asks for the camera's
   highest resolution (ideal 4096×3072; without it browsers give 640×480). Where the browser has
   `ImageCapture` (Chrome/Android) it takes a full-resolution still instead of a video frame.
