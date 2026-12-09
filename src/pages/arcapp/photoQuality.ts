@@ -32,7 +32,11 @@ const MIN_LONG_EDGE = 1280
 const GRID = 4
 const SHARPEST_TILES = 3
 
-export type PhotoCheck = { problems: string[]; width: number; height: number }
+/**
+ * `problems` are full sentences for the person; `label` is a one- or two-word summary of the first
+ * one (ARC-664: shown with a red ✗ under the side's button and on the thumbnail), '' when fine.
+ */
+export type PhotoCheck = { problems: string[]; label: string; width: number; height: number }
 
 /** Draws an image (scaled down to fit `maxDim`) and encodes it as a JPEG data URL. */
 export function toJpeg(src: CanvasImageSource, width: number, height: number, maxDim = PHOTO_MAX_DIM, quality = PHOTO_QUALITY): string {
@@ -67,7 +71,7 @@ export async function checkPhoto(dataUrl: string): Promise<PhotoCheck> {
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return { problems: [], width, height }
+  if (!ctx) return { problems: [], label: '', width, height }
   ctx.drawImage(img, 0, 0, w, h)
   const px = ctx.getImageData(0, 0, w, h).data
 
@@ -109,9 +113,21 @@ export async function checkPhoto(dataUrl: string): Promise<PhotoCheck> {
   const sharpness = top.reduce((a, b) => a + b, 0) / Math.max(1, top.length)
 
   const problems: string[] = []
-  if (sharpness < BLUR_THRESHOLD) problems.push('It looks blurry or out of focus. Hold steady, and move back a little if the camera cannot focus that close.')
-  if (mean < DARK_MEAN) problems.push('It is too dark. Add light or use a flashlight.')
-  else if (mean > BRIGHT_MEAN || blown / (w * h) > BLOWN_OUT_SHARE) problems.push('It is too bright or washed out. Avoid glare and direct light.')
-  if (Math.max(width, height) < MIN_LONG_EDGE) problems.push(`It is low resolution (${width} × ${height}).`)
-  return { problems, width, height }
+  const labels: string[] = []
+  if (sharpness < BLUR_THRESHOLD) {
+    problems.push('It looks blurry or out of focus. Hold steady, and move back a little if the camera cannot focus that close.')
+    labels.push('Blurry')
+  }
+  if (mean < DARK_MEAN) {
+    problems.push('It is too dark. Add light or use a flashlight.')
+    labels.push('Too dark')
+  } else if (mean > BRIGHT_MEAN || blown / (w * h) > BLOWN_OUT_SHARE) {
+    problems.push('It is too bright or washed out. Avoid glare and direct light.')
+    labels.push('Too bright')
+  }
+  if (Math.max(width, height) < MIN_LONG_EDGE) {
+    problems.push(`It is low resolution (${width} × ${height}).`)
+    labels.push('Low res')
+  }
+  return { problems, label: labels[0] ?? '', width, height }
 }

@@ -305,6 +305,11 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   blur, too dark, too bright and low resolution. If it finds any, the camera shows the photo with
   **Retake** or **Keep it**; uploads show a warning under the thumbnails. The thresholds are
   constants at the top of `photoQuality.ts`.
+- **Flagged photos (ARC-664).** A queued photo the check flagged gets a red ✗ with a short reason
+  ("Blurry", "Too dark", "Too bright" or "Low res"). It shows under its side's button on the
+  camera preview, and on its thumbnail (with a red border) in the panel's queued list and in
+  "Upload files" rows. The ✗ stays after "Keep it", and clears when the photo is retaken,
+  removed or saved.
 - **Logging a photo** encodes it client-side (see above) then POSTs it to the Apps Script, which
   uploads it to Drive (via `DriveApp`, running as the script's own account — no per-user Google
   Drive permission needed) into the folder ID set in the **Joint Packs page's own Settings

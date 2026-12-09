@@ -140,11 +140,31 @@ function summarize(asset: string, rows: JointPackRow[], fallbackBuilding: string
 }
 
 /** One photo slot: the saved Drive photo, a queued (not yet saved) capture, or an empty placeholder. */
-function PhotoSlot({ side, url, queued, alt, onRemoveQueued }: { side: JointPackSide; url?: string; queued?: string; alt: string; onRemoveQueued?: () => void }) {
+function PhotoSlot({
+  side,
+  url,
+  queued,
+  alt,
+  flag,
+  onRemoveQueued,
+}: {
+  side: JointPackSide
+  url?: string
+  queued?: string
+  alt: string
+  /** ARC-664: the quality check's short label ("Blurry", …) when this queued photo failed it. */
+  flag?: string
+  onRemoveQueued?: () => void
+}) {
   if (queued) {
     return (
-      <div className="sl-photo queued">
-        <img src={queued} alt={`${alt} (queued)`} />
+      <div className={'sl-photo queued' + (flag ? ' flagged' : '')}>
+        <img src={queued} alt={`${alt} (queued${flag ? `, ${flag.toLowerCase()}` : ''})`} />
+        {flag && (
+          <span className="jp-flag" title={`${flag}: consider retaking`}>
+            ✗ {flag}
+          </span>
+        )}
         <span className="sl-photo-cap">{side} · queued</span>
         {onRemoveQueued && (
           <button type="button" className="sl-photo-x" aria-label={`Remove queued ${side} photo`} onClick={onRemoveQueued}>
@@ -581,7 +601,7 @@ function JointPackRowItem({
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   /** ARC-652: what the quality check found in each queued photo. */
-  const [warnings, setWarnings] = useState<Partial<Record<JointPackSide, string[]>>>({})
+  const [warnings, setWarnings] = useState<Partial<Record<JointPackSide, { label: string; problems: string[] }>>>({})
   const urls = sideUrls(row)
 
   function setPendingSide(side: JointPackSide, dataUrl: string | null) {
@@ -604,8 +624,8 @@ function JointPackRowItem({
       const dataUrl = await compressImageFile(file, PHOTO_MAX_DIM, PHOTO_QUALITY)
       setPendingSide(side, dataUrl)
       setError('')
-      const { problems } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[] }))
-      if (problems.length) setWarnings((w) => ({ ...w, [side]: problems }))
+      const { problems, label } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[], label: '' }))
+      if (problems.length) setWarnings((w) => ({ ...w, [side]: { label, problems } }))
     } catch (err) {
       setError('Could not read that photo: ' + (err instanceof Error ? err.message : String(err)))
     }
@@ -661,12 +681,20 @@ function JointPackRowItem({
       </div>
       <div className="thumbs">
         {SIDES.map((side) => (
-          <PhotoSlot key={side} side={side} url={urls[side]} queued={pending[side]} alt={`${asset} ${row.jointPackNumber} ${side}`} onRemoveQueued={() => setPendingSide(side, null)} />
+          <PhotoSlot
+            key={side}
+            side={side}
+            url={urls[side]}
+            queued={pending[side]}
+            flag={warnings[side]?.label}
+            alt={`${asset} ${row.jointPackNumber} ${side}`}
+            onRemoveQueued={() => setPendingSide(side, null)}
+          />
         ))}
       </div>
-      {SIDES.filter((s) => warnings[s]?.length).map((s) => (
+      {SIDES.filter((s) => warnings[s]?.problems.length).map((s) => (
         <span key={s} className="jp-warn" role="alert">
-          <b>{s} photo may need retaking.</b> {(warnings[s] ?? []).join(' ')} Choose it again to replace it, or remove it.
+          <b>{s} photo may need retaking.</b> {(warnings[s]?.problems ?? []).join(' ')} Choose it again to replace it, or remove it.
         </span>
       ))}
       <div className="row">
@@ -793,6 +821,15 @@ function JointPackCamera({
   /** ARC-652: a photo the quality check flagged, waiting for Retake or Keep. */
   const [review, setReview] = useState<{ key: string; side: JointPackSide; dataUrl: string; problems: string[] } | null>(null)
   const [resolution, setResolution] = useState('')
+  /**
+   * ARC-664: queued photos the quality check flagged, by pack + side. `dataUrl` ties the flag to
+   * that exact photo, so a retake (or removing it) clears the ✗.
+   */
+  const [flags, setFlags] = useState<Record<string, { dataUrl: string; label: string }>>({})
+  const flagFor = (key: string, s: JointPackSide) => {
+    const f = flags[`${key}|${s}`]
+    return f && queue[key]?.[s] === f.dataUrl ? f.label : ''
+  }
   /** ARC-657: flash for photos, on by default where the camera's flash can be used. */
   const [flashMode, setFlashMode] = useState<FlashMode>(null)
   const [flashOn, setFlashOn] = useState(true)
@@ -893,7 +930,13 @@ function JointPackCamera({
     const stillNeeded = SIDES.filter((s) => s !== shotSide && !existing[s] && !pending[s])
     if (stillNeeded.length) setSide(stillNeeded[0])
     // ARC-652: check it straight away; a photo that looks wrong is offered for retaking.
-    const { problems } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[] }))
+    const { problems, label } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[], label: '' }))
+    setFlags((f) => {
+      const next = { ...f }
+      if (problems.length) next[`${key}|${shotSide}`] = { dataUrl, label }
+      else delete next[`${key}|${shotSide}`]
+      return next
+    })
     if (problems.length) setReview({ key, side: shotSide, dataUrl, problems })
   }
 
@@ -941,6 +984,20 @@ function JointPackCamera({
       return out
     })
   }
+
+  // Forget flags for photos that are no longer queued (saved, removed or replaced).
+  useEffect(() => {
+    setFlags((f) => {
+      const stale = Object.keys(f).filter((k) => {
+        const [key, s] = k.split('|') as [string, JointPackSide]
+        return queue[key]?.[s] !== f[k].dataUrl
+      })
+      if (!stale.length) return f
+      const next = { ...f }
+      for (const k of stale) delete next[k]
+      return next
+    })
+  }, [queue])
 
   const queuedPacks = Object.entries(queue).filter(([, sides]) => Object.keys(sides).length > 0)
   const queuedCount = queuedPacks.reduce((n, [, sides]) => n + Object.keys(sides).length, 0)
@@ -1090,7 +1147,15 @@ function JointPackCamera({
             {SIDES.map((s) => (
               <button key={s} type="button" role="radio" aria-checked={side === s} className={'jp-cam-side' + (side === s ? ' on' : '')} onClick={() => setSide(s)}>
                 {s}
-                {pending[s] ? <span className="jp-cam-mark">queued</span> : existing[s] ? <span className="jp-cam-mark">✓</span> : null}
+                {pending[s] && flagFor(activeKey, s) ? (
+                  <span className="jp-cam-mark bad" title={`${flagFor(activeKey, s)}: consider retaking`}>
+                    ✗ {flagFor(activeKey, s)}
+                  </span>
+                ) : pending[s] ? (
+                  <span className="jp-cam-mark">queued</span>
+                ) : existing[s] ? (
+                  <span className="jp-cam-mark">✓</span>
+                ) : null}
               </button>
             ))}
           </div>
@@ -1258,7 +1323,7 @@ function JointPackCamera({
                         </span>
                         <div className="thumbs">
                           {(Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, url]) => (
-                            <PhotoSlot key={s} side={s} queued={url} alt={`${a} ${n} ${s}`} onRemoveQueued={() => removeQueued(key, s)} />
+                            <PhotoSlot key={s} side={s} queued={url} flag={flagFor(key, s)} alt={`${a} ${n} ${s}`} onRemoveQueued={() => removeQueued(key, s)} />
                           ))}
                         </div>
                       </div>
