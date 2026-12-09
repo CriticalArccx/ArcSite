@@ -25,15 +25,6 @@
 .jp-shutter:active span{transform:scale(.88)}
 .jp-shutter:disabled{opacity:.4;cursor:not-allowed}
 .jp-cam-save{justify-self:end;min-height:44px}
-/* ARC-654: the camera fills the screen, with the capture options on the right and an openable
-   asset list over the left of the preview. On a narrow portrait screen the options go below. */
-.jp-full{position:fixed;inset:0;z-index:60;display:grid;grid-template-columns:minmax(0,1fr) clamp(280px,28vw,360px);background:#0d0f10}
-.jp-full-cam{position:relative;min-width:0;min-height:0}
-.jp-full .jp-cam{border-radius:0;height:100%}
-.jp-full .jp-cam-video{width:100%;height:100%;max-height:none;min-height:0;object-fit:contain;display:block;background:#0d0f10}
-.jp-full-side{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border-radius:0 !important}
-.jp-cam-assets{display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:60%;padding:0 14px;border:0;border-radius:9999px;background:rgba(20,23,24,.72);color:#fff;cursor:pointer}
-.jp-cam-assets:focus-visible{outline:2px solid #fff;outline-offset:2px}
 /* ARC-657: the flash toggle, bottom left of the preview. */
 .jp-cam-left{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
 .jp-cam-flash{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:0;border-radius:9999px;background:rgba(20,23,24,.72);color:#fff;font:600 14px/1 'Roboto',sans-serif;cursor:pointer}
@@ -41,18 +32,31 @@
 .jp-cam-flash:disabled{opacity:.55;cursor:not-allowed}
 .jp-cam-flash:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .jp-cam-res{color:#fff;opacity:.75;font:400 12px/1.4 'Roboto',sans-serif;text-shadow:0 1px 2px rgba(0,0,0,.6)}
-.jp-asset-btn{justify-content:space-between;width:100%}
-.jp-scrim{position:absolute;inset:0;z-index:3;background:rgba(0,0,0,.45)}
-.jp-assets{position:absolute;top:0;bottom:0;left:0;z-index:4;width:min(360px,85%);display:flex;flex-direction:column;gap:12px;padding:16px;overflow:hidden;border-radius:0 12px 12px 0 !important;animation:jp-drawer-in .16s ease}
-@keyframes jp-drawer-in{from{transform:translateX(-24px);opacity:0}to{transform:none;opacity:1}}
-.jp-asset-list{list-style:none;margin:0;padding:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+/* ARC-662: the camera takes the whole screen. Controls sit on the preview; the panel on the right
+   (opened from the top right) chooses the next joint pack or asset. */
+.jp-full{position:fixed;inset:0;z-index:60;background:#000;overflow:hidden}
+.jp-full-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
+.jp-full-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;color:#fff;text-align:center}
+.jp-full .jp-cam-top{padding-top:calc(12px + env(safe-area-inset-top));padding-left:calc(12px + env(safe-area-inset-left));padding-right:calc(12px + env(safe-area-inset-right))}
+.jp-full .jp-cam-bottom{padding-bottom:calc(16px + env(safe-area-inset-bottom));padding-left:calc(12px + env(safe-area-inset-left));padding-right:calc(12px + env(safe-area-inset-right))}
+.jp-full .jp-cam-left{flex-direction:row;flex-wrap:wrap;align-items:center}
+.jp-pill{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:0;border-radius:9999px;background:rgba(20,23,24,.72);color:#fff;font:600 14px/1 'Roboto',sans-serif;cursor:pointer}
+.jp-pill:disabled{opacity:.5;cursor:not-allowed}
+.jp-pill:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.jp-pill-target{max-width:38%;min-width:0}
+.jp-toast{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(124px + env(safe-area-inset-bottom));z-index:2;width:max-content;max-width:min(90%,640px);padding:10px 14px;border-radius:10px;background:rgba(20,23,24,.86);color:#fff;font:400 14px/1.4 'Roboto',sans-serif;text-align:center}
+.jp-toast.err{background:rgba(170,32,32,.92)}
+.jp-scrim{position:absolute;inset:0;z-index:3;background:rgba(0,0,0,.4)}
+.jp-panel{position:absolute;top:0;right:0;bottom:0;z-index:4;width:min(400px,90%);display:flex;flex-direction:column;padding:0 !important;overflow:hidden;border-radius:12px 0 0 12px !important;animation:jp-panel-in .16s ease}
+@keyframes jp-panel-in{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
+.jp-panel .side-head{padding:calc(16px + env(safe-area-inset-top)) 16px 8px}
+.jp-panel-body{flex:1;min-height:0;overflow-y:auto;padding:8px 16px 16px;display:flex;flex-direction:column;gap:22px}
+.jp-panel-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--neutrals-lightmode-light-mode-Subtle)}
+.jp-asset-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
 .jp-asset-item{width:100%;min-height:52px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:8px 12px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;text-align:left;cursor:pointer;font:600 15px/1.3 'Roboto',sans-serif}
 .jp-asset-item:hover{background:rgba(78,189,79,.08)}
 .jp-asset-item.on{border-color:#4ebd4f;background:rgba(78,189,79,.12)}
 .jp-asset-item .muted{font-weight:400;font-size:12px}
-@media (max-width:760px) and (orientation:portrait){
-  .jp-full{grid-template-columns:1fr;grid-template-rows:62dvh minmax(0,1fr)}
-}
 /* ARC-652: a just-taken photo the quality check flagged. */
 .jp-cam-review{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;width:min(92%,520px);display:grid;grid-template-columns:140px 1fr;gap:14px;align-items:start;padding:14px;border-radius:12px;background:rgba(20,23,24,.94);color:#fff;font:400 14px/1.45 'Roboto',sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .jp-cam-review img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px}
