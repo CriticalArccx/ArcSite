@@ -283,6 +283,12 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   background, and the panel stays open to pick its joint pack. Closing the camera saves anything
   still queued first, and stays open if a save fails. Saves run one at a time, so the same pack
   is never uploaded twice.
+- **Docked panel (ARC-663).** On screens 700px and wider (any iPad, either orientation), the
+  joint pack and asset panel stays docked on the right the whole time the camera is open. It is
+  narrow (250–310px), so the preview keeps the rest of the screen. While docked, there is no
+  scrim or close button on the panel. The asset/pack button on the preview is removed, since the
+  panel header shows them, and Save sits at the foot of the panel. Narrow phones keep the
+  openable panel described above.
 - **Flash (ARC-657).** A toggle at the bottom left of the camera preview, **on by default**.
   When the camera opens, the app checks what the browser allows. Where `ImageCapture` can fire
   the real flash (Chrome/Android), it fires with the photo. Where only the light (`torch`) can be

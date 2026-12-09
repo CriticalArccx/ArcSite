@@ -707,6 +707,21 @@ function JointPackRowItem({
   )
 }
 
+/** ARC-663: wide enough to keep the joint pack panel docked beside the camera. */
+const PANEL_DOCK_QUERY = '(min-width: 700px)'
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const on = () => setMatches(mq.matches)
+    on()
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [query])
+  return matches
+}
+
 /**
  * The in-page camera. The stream is requested once when this opens and stays alive while the
  * crew switches asset, Joint Pack # and side, so walking a row of assets never means re-granting
@@ -748,6 +763,12 @@ function JointPackCamera({
   const [taking, setTaking] = useState(false)
   /** ARC-662: the openable panel on the right for choosing the next joint pack or asset. */
   const [panelOpen, setPanelOpen] = useState(false)
+  /**
+   * ARC-663: on a screen wide enough (any iPad, either way round) the panel stays docked on the
+   * right the whole time the camera is open; the preview keeps the rest of the screen. Narrow
+   * phones keep the openable panel.
+   */
+  const docked = useMediaQuery(PANEL_DOCK_QUERY)
   const [assetSearch, setAssetSearch] = useState('')
   const [newJp, setNewJp] = useState('')
   const nativeRef = useRef<HTMLInputElement>(null)
@@ -762,13 +783,13 @@ function JointPackCamera({
     }
   }, [])
   useEffect(() => {
-    if (!panelOpen) return
+    if (!panelOpen || docked) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPanelOpen(false)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [panelOpen])
+  }, [panelOpen, docked])
   /** ARC-652: a photo the quality check flagged, waiting for Retake or Keep. */
   const [review, setReview] = useState<{ key: string; side: JointPackSide; dataUrl: string; problems: string[] } | null>(null)
   const [resolution, setResolution] = useState('')
@@ -1016,123 +1037,134 @@ function JointPackCamera({
   const queuedFor = (a: string) => queuedPacks.filter(([key]) => key.split('::')[0] === a).reduce((n, [, s]) => n + Object.keys(s).length, 0)
 
   const overlay = (
-    <div className="jp-full" role="dialog" aria-modal="true" aria-label="Joint pack camera">
-      {cameraError ? (
-        <div className="cam jp-full-msg" role="alert">
-          <Icon name="camera" size={32} />
-          <span>{cameraError}</span>
-        </div>
-      ) : (
-        // eslint-disable-next-line jsx-a11y/media-has-caption
-        <video ref={videoRef} className="jp-full-video" playsInline muted aria-label="Live camera preview" />
-      )}
-      {!ready && !cameraError && (
-        <div className="cam jp-full-msg">
-          <Icon name="camera" size={32} />
-          <span>Starting camera…</span>
-        </div>
-      )}
+    <div className={'jp-full' + (docked ? ' docked' : '')} role="dialog" aria-modal="true" aria-label="Joint pack camera">
+      <div className="jp-stage">
+        {cameraError ? (
+          <div className="cam jp-full-msg" role="alert">
+            <Icon name="camera" size={32} />
+            <span>{cameraError}</span>
+          </div>
+        ) : (
+          // eslint-disable-next-line jsx-a11y/media-has-caption
+          <video ref={videoRef} className="jp-full-video" playsInline muted aria-label="Live camera preview" />
+        )}
+        {!ready && !cameraError && (
+          <div className="cam jp-full-msg">
+            <Icon name="camera" size={32} />
+            <span>Starting camera…</span>
+          </div>
+        )}
 
-      {/* ARC-662: the native camera (the iPad's own Camera, which has the flash). Its photo is
-          queued for the current side and checked like any other. */}
-      <input ref={nativeRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onNativePhoto(e.target)} />
+        {/* ARC-662: the native camera (the iPad's own Camera, which has the flash). Its photo is
+            queued for the current side and checked like any other. */}
+        <input ref={nativeRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onNativePhoto(e.target)} />
 
-      {review && (
-        <div className="jp-cam-review" role="alertdialog" aria-labelledby="jp-review-title">
-          <img src={review.dataUrl} alt={`The ${review.side.toLowerCase()} photo just taken`} />
-          <div className="stack-s">
-            <b id="jp-review-title">The {review.side.toLowerCase()} photo may need retaking</b>
-            <ul>
-              {review.problems.map((p) => (
-                <li key={p}>{p}</li>
-              ))}
-            </ul>
-            <div className="row">
-              <button type="button" className="btn btn-primary" onClick={retake}>
-                <Icon name="camera" size={16} />
-                Retake
-              </button>
-              <button type="button" className="btn btn-outline" onClick={() => setReview(null)}>
-                Keep it
-              </button>
+        {review && (
+          <div className="jp-cam-review" role="alertdialog" aria-labelledby="jp-review-title">
+            <img src={review.dataUrl} alt={`The ${review.side.toLowerCase()} photo just taken`} />
+            <div className="stack-s">
+              <b id="jp-review-title">The {review.side.toLowerCase()} photo may need retaking</b>
+              <ul>
+                {review.problems.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+              <div className="row">
+                <button type="button" className="btn btn-primary" onClick={retake}>
+                  <Icon name="camera" size={16} />
+                  Retake
+                </button>
+                <button type="button" className="btn btn-outline" onClick={() => setReview(null)}>
+                  Keep it
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <div className="jp-cam-top">
-        <button type="button" className="jp-pill" aria-label="Close camera" title={queuedCount ? 'Save and close' : 'Close'} disabled={saving} onClick={() => void close()}>
-          <Icon name="close" size={18} />
-        </button>
-        <div className="jp-cam-sides" role="radiogroup" aria-label="Side to photograph">
-          {SIDES.map((s) => (
-            <button key={s} type="button" role="radio" aria-checked={side === s} className={'jp-cam-side' + (side === s ? ' on' : '')} onClick={() => setSide(s)}>
-              {s}
-              {pending[s] ? <span className="jp-cam-mark">queued</span> : existing[s] ? <span className="jp-cam-mark">✓</span> : null}
+        <div className="jp-cam-top">
+          <button type="button" className="jp-pill" aria-label="Close camera" title={queuedCount ? 'Save and close' : 'Close'} disabled={saving} onClick={() => void close()}>
+            <Icon name="close" size={18} />
+          </button>
+          <div className="jp-cam-sides" role="radiogroup" aria-label="Side to photograph">
+            {SIDES.map((s) => (
+              <button key={s} type="button" role="radio" aria-checked={side === s} className={'jp-cam-side' + (side === s ? ' on' : '')} onClick={() => setSide(s)}>
+                {s}
+                {pending[s] ? <span className="jp-cam-mark">queued</span> : existing[s] ? <span className="jp-cam-mark">✓</span> : null}
+              </button>
+            ))}
+          </div>
+          {docked ? (
+            <span />
+          ) : (
+            <button type="button" className="jp-pill jp-pill-target" aria-expanded={panelOpen} aria-controls="jp-panel" onClick={() => setPanelOpen(true)}>
+              <span className="jp-cam-target">
+                {asset ? <span className="mono">{asset}</span> : 'Pick an asset'}
+                {jp.trim() ? (
+                  <>
+                    {' · '}
+                    <span className="mono">{jp.trim()}</span>
+                  </>
+                ) : null}
+              </span>
+              <Icon name="list" size={18} />
             </button>
-          ))}
+          )}
         </div>
-        <button type="button" className="jp-pill jp-pill-target" aria-expanded={panelOpen} aria-controls="jp-panel" onClick={() => setPanelOpen(true)}>
-          <span className="jp-cam-target">
-            {asset ? <span className="mono">{asset}</span> : 'Pick an asset'}
-            {jp.trim() ? (
-              <>
-                {' · '}
-                <span className="mono">{jp.trim()}</span>
-              </>
-            ) : null}
+
+        {(savedMsg || error || saving) && (
+          <div className={'jp-toast' + (error ? ' err' : '')} role={error ? 'alert' : 'status'}>
+            {error || (saving ? 'Saving…' : savedMsg)}
+          </div>
+        )}
+
+        <div className="jp-cam-bottom">
+          <span className="jp-cam-left">
+            <button
+              type="button"
+              className={'jp-pill jp-cam-flash' + (flashMode && flashOn ? ' on' : '')}
+              aria-pressed={Boolean(flashMode) && flashOn}
+              disabled={!flashMode}
+              title={flashMode ? (flashOn ? 'Flash on: tap to turn off' : 'Flash off: tap to turn on') : 'This browser can’t switch the flash on. Use Native camera for the flash.'}
+              onClick={() => setFlashOn((v) => !v)}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill={flashMode && flashOn ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+              </svg>
+              {flashMode ? (flashOn ? 'Flash on' : 'Flash off') : 'No flash'}
+            </button>
+            <button type="button" className="jp-pill" disabled={!asset || !jp.trim() || taking || Boolean(review)} title="Open the device's own camera, which has the flash" onClick={() => nativeRef.current?.click()}>
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill="currentColor" />
+              </svg>
+              Native camera
+            </button>
+            <span className="jp-cam-res">{resolution ? `Camera ${resolution}` : ''}</span>
           </span>
-          <Icon name="list" size={18} />
-        </button>
-      </div>
-
-      {(savedMsg || error || saving) && (
-        <div className={'jp-toast' + (error ? ' err' : '')} role={error ? 'alert' : 'status'}>
-          {error || (saving ? 'Saving…' : savedMsg)}
-        </div>
-      )}
-
-      <div className="jp-cam-bottom">
-        <span className="jp-cam-left">
           <button
             type="button"
-            className={'jp-pill jp-cam-flash' + (flashMode && flashOn ? ' on' : '')}
-            aria-pressed={Boolean(flashMode) && flashOn}
-            disabled={!flashMode}
-            title={flashMode ? (flashOn ? 'Flash on: tap to turn off' : 'Flash off: tap to turn on') : 'This browser can’t switch the flash on. Use Native camera for the flash.'}
-            onClick={() => setFlashOn((v) => !v)}
+            className="jp-shutter"
+            disabled={!ready || !asset || !jp.trim() || taking || Boolean(review)}
+            aria-label={`Take the ${side.toLowerCase()} photo`}
+            title={`Take the ${side.toLowerCase()} photo`}
+            onClick={capture}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill={flashMode && flashOn ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-            </svg>
-            {flashMode ? (flashOn ? 'Flash on' : 'Flash off') : 'No flash'}
+            <span />
           </button>
-          <button type="button" className="jp-pill" disabled={!asset || !jp.trim() || taking || Boolean(review)} title="Open the device's own camera, which has the flash" onClick={() => nativeRef.current?.click()}>
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill="currentColor" />
-            </svg>
-            Native camera
-          </button>
-          <span className="jp-cam-res">{resolution ? `Camera ${resolution}` : ''}</span>
-        </span>
-        <button
-          type="button"
-          className="jp-shutter"
-          disabled={!ready || !asset || !jp.trim() || taking || Boolean(review)}
-          aria-label={`Take the ${side.toLowerCase()} photo`}
-          title={`Take the ${side.toLowerCase()} photo`}
-          onClick={capture}
-        >
-          <span />
-        </button>
-        <button type="button" className="btn btn-primary jp-cam-save" disabled={saving || queuedCount === 0} onClick={saveAll}>
-          {saving ? 'Saving…' : `Save (${queuedCount})`}
-        </button>
+          {docked ? (
+            // Save is at the foot of the docked panel.
+            <span />
+          ) : (
+            <button type="button" className="btn btn-primary jp-cam-save" disabled={saving || queuedCount === 0} onClick={saveAll}>
+              {saving ? 'Saving…' : `Save (${queuedCount})`}
+            </button>
+          )}
+        </div>
       </div>
 
-      {panelOpen && (
+      {(docked || panelOpen) && (
         <>
-          <div className="jp-scrim" onClick={() => setPanelOpen(false)} />
+          {!docked && <div className="jp-scrim" onClick={() => setPanelOpen(false)} />}
           <aside id="jp-panel" className="jp-panel surface" aria-label="Choose joint pack and asset">
             <div className="side-head">
               <div className="stack-s" style={{ gap: 0, minWidth: 0 }}>
@@ -1142,9 +1174,11 @@ function JointPackCamera({
                   {jp.trim() ? ` · ${jp.trim()}` : ''}
                 </h2>
               </div>
-              <button type="button" className="icon-btn" aria-label="Close panel" onClick={() => setPanelOpen(false)}>
-                <Icon name="close" />
-              </button>
+              {!docked && (
+                <button type="button" className="icon-btn" aria-label="Close panel" onClick={() => setPanelOpen(false)}>
+                  <Icon name="close" />
+                </button>
+              )}
             </div>
 
             <div className="jp-panel-body">
