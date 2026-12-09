@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useOutletContext } from 'react-router-dom'
 import { useGetJointPackData, useLogJointPackPhotos } from '../../../lib/api'
 import type { JointPackRow, JointPackSide } from '../../../lib/api'
@@ -11,7 +12,6 @@ import { compressImageFile, driveThumbnailUrl } from '../utils'
 import ModuleSettingsSection from './ModuleSettingsSection'
 import { Field } from './SettingsControls'
 import FilterButtonGroup, { ALL, toggleFilterValue } from './FilterButtonGroup'
-import AssetPicker from './AssetPicker'
 import { GBoard, GCards } from './siteLoggingUi'
 import type { GCol, GItem } from './siteLoggingUi'
 import { PHOTO_MAX_DIM, PHOTO_QUALITY, checkPhoto, toJpeg } from '../photoQuality'
@@ -19,9 +19,37 @@ import './siteLogging.css'
 
 /** ImageCapture (Chrome/Android): a full-resolution still from the camera, not a video frame. */
 type ImageCaptureLike = {
-  takePhoto(settings?: { imageWidth?: number; imageHeight?: number }): Promise<Blob>
-  getPhotoCapabilities?(): Promise<{ imageWidth?: { max?: number }; imageHeight?: { max?: number } }>
+  takePhoto(settings?: { imageWidth?: number; imageHeight?: number; fillLightMode?: string }): Promise<Blob>
+  getPhotoCapabilities?(): Promise<{ imageWidth?: { max?: number }; imageHeight?: { max?: number }; fillLightMode?: string[] }>
 }
+
+/**
+ * ARC-657: how this camera's flash can be used from the page, if at all.
+ * - 'fill': ImageCapture can fire the real flash with the photo (Chrome/Android).
+ * - 'torch': the light can be switched on; it's turned on just for the photo.
+ * - null: the browser can't control it (Safari on many iPads), or there's no flash.
+ */
+type FlashMode = 'fill' | 'torch' | null
+
+async function detectFlash(track: MediaStreamTrack): Promise<FlashMode> {
+  if (ImageCaptureCtor) {
+    try {
+      const caps = await new ImageCaptureCtor(track).getPhotoCapabilities?.()
+      if (caps?.fillLightMode?.includes('flash')) return 'fill'
+    } catch {
+      // Not available: try the torch below.
+    }
+  }
+  const caps = (track.getCapabilities?.() ?? {}) as { torch?: boolean }
+  return caps.torch ? 'torch' : null
+}
+
+function setTorch(track: MediaStreamTrack, on: boolean): Promise<void> {
+  return track.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] }).catch(() => {})
+}
+
+/** Time for the camera's exposure to settle once the light is on. */
+const TORCH_SETTLE_MS = 450
 const ImageCaptureCtor = (globalThis as unknown as { ImageCapture?: new (track: MediaStreamTrack) => ImageCaptureLike }).ImageCapture
 
 /**
@@ -36,14 +64,24 @@ const CAMERA_CONSTRAINTS: MediaTrackConstraints = {
 }
 
 /** The photo to take: a full-resolution still where the browser can, otherwise the video frame. */
-async function takeStill(video: HTMLVideoElement, track: MediaStreamTrack | undefined): Promise<string> {
+async function takeStill(video: HTMLVideoElement, track: MediaStreamTrack | undefined, flash: FlashMode = null): Promise<string> {
+  if (flash === 'torch' && track) {
+    await setTorch(track, true)
+    await new Promise((r) => setTimeout(r, TORCH_SETTLE_MS))
+    try {
+      // The frame from the lit stream: a separate still can reset the light on some phones.
+      return toJpeg(video, video.videoWidth, video.videoHeight)
+    } finally {
+      await setTorch(track, false)
+    }
+  }
   if (ImageCaptureCtor && track) {
     try {
       const ic = new ImageCaptureCtor(track)
       const caps = await ic.getPhotoCapabilities?.().catch(() => undefined)
       const w = caps?.imageWidth?.max
       const h = caps?.imageHeight?.max
-      const blob = await ic.takePhoto(w && h ? { imageWidth: w, imageHeight: h } : undefined)
+      const blob = await ic.takePhoto({ ...(w && h ? { imageWidth: w, imageHeight: h } : {}), ...(flash === 'fill' ? { fillLightMode: 'flash' } : {}) })
       const bmp = await createImageBitmap(blob)
       try {
         return toJpeg(bmp, bmp.width, bmp.height)
@@ -175,7 +213,6 @@ export default function JointPackPhotosPanel() {
   const [cameraOpen, setCameraOpen] = useState(false)
   const [cameraTarget, setCameraTarget] = useState<{ asset: string; jp: string; n: number } | null>(null)
   const detailRef = useRef<HTMLDivElement>(null)
-  const cameraRef = useRef<HTMLDivElement>(null)
 
   const q = search.trim().toLowerCase()
   const filteredSummaries = useMemo(() => (q ? summaries.filter((s) => s.asset.toLowerCase().includes(q) || s.building.toLowerCase().includes(q)) : summaries), [summaries, q])
@@ -190,7 +227,6 @@ export default function JointPackPhotosPanel() {
   function openCamera(asset?: string, jp?: string) {
     setCameraOpen(true)
     if (asset) setCameraTarget({ asset, jp: jp ?? '', n: Date.now() })
-    window.setTimeout(() => cameraRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
   }
 
   function openSettings() {
@@ -244,7 +280,7 @@ export default function JointPackPhotosPanel() {
       )}
 
       {cameraOpen && state === 'ready' && (
-        <div ref={cameraRef}>
+        <>
           <JointPackCamera
             assets={assets}
             rowsByAsset={rowsByAsset}
@@ -254,7 +290,7 @@ export default function JointPackPhotosPanel() {
             onClose={() => setCameraOpen(false)}
             onLogged={() => void reload()}
           />
-        </div>
+        </>
       )}
 
       {state === 'loading' && (
@@ -705,13 +741,40 @@ function JointPackCamera({
   const [jp, setJp] = useState<string>(target?.jp || assetRows[0]?.jointPackNumber || '')
   const [side, setSide] = useState<JointPackSide>('Top')
   const [queue, setQueue] = useState<Record<string, Pending>>({})
-  const [saving, setSaving] = useState(false)
+  const [savingCount, setSavingCount] = useState(0)
+  const saveChain = useRef<Promise<void>>(Promise.resolve())
   const [error, setError] = useState('')
   const [savedMsg, setSavedMsg] = useState('')
   const [taking, setTaking] = useState(false)
+  /** ARC-662: the openable panel on the right for choosing the next joint pack or asset. */
+  const [panelOpen, setPanelOpen] = useState(false)
+  const [assetSearch, setAssetSearch] = useState('')
+  const [newJp, setNewJp] = useState('')
+  const nativeRef = useRef<HTMLInputElement>(null)
+  const aliveRef = useRef(true)
+
+  // Full screen: the page behind doesn't scroll; Escape closes the panel.
+  useEffect(() => {
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prev
+    }
+  }, [])
+  useEffect(() => {
+    if (!panelOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPanelOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [panelOpen])
   /** ARC-652: a photo the quality check flagged, waiting for Retake or Keep. */
   const [review, setReview] = useState<{ key: string; side: JointPackSide; dataUrl: string; problems: string[] } | null>(null)
   const [resolution, setResolution] = useState('')
+  /** ARC-657: flash for photos, on by default where the camera's flash can be used. */
+  const [flashMode, setFlashMode] = useState<FlashMode>(null)
+  const [flashOn, setFlashOn] = useState(true)
 
   // Opening the camera from a specific joint pack points it there without restarting the stream.
   useEffect(() => {
@@ -738,9 +801,9 @@ function JointPackCamera({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeKey])
 
-  useEffect(() => {
-    let cancelled = false
-    async function start() {
+  /** Opens (or reopens) the in-page camera stream. */
+  async function startCamera() {
+    {
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraError("This browser can't use the camera in the page. Use a joint pack's “Upload files” instead.")
         return
@@ -750,14 +813,16 @@ function JointPackCamera({
           .getUserMedia({ video: CAMERA_CONSTRAINTS, audio: false })
           // Some older browsers reject size hints outright: open the camera without them.
           .catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }))
-        if (cancelled) {
+        if (!aliveRef.current) {
           stream.getTracks().forEach((t) => t.stop())
           return
         }
+        streamRef.current?.getTracks().forEach((t) => t.stop())
         streamRef.current = stream
         const track = stream.getVideoTracks()[0]
         // Keep refocusing as the camera moves, where the browser supports it (Chrome/Android).
         await track?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => {})
+        if (track) void detectFlash(track).then((m) => aliveRef.current && setFlashMode(m))
         if (videoRef.current) {
           videoRef.current.srcObject = stream
           await videoRef.current.play()
@@ -769,11 +834,16 @@ function JointPackCamera({
         setCameraError(err instanceof Error ? err.message : 'Could not open the camera.')
       }
     }
-    void start()
+  }
+
+  useEffect(() => {
+    aliveRef.current = true
+    void startCamera()
     return () => {
-      cancelled = true
+      aliveRef.current = false
       streamRef.current?.getTracks().forEach((t) => t.stop())
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   async function capture() {
@@ -784,20 +854,54 @@ function JointPackCamera({
     setTaking(true)
     let dataUrl: string
     try {
-      dataUrl = await takeStill(video, streamRef.current?.getVideoTracks()[0])
+      dataUrl = await takeStill(video, streamRef.current?.getVideoTracks()[0], flashOn ? flashMode : null)
     } catch (err) {
       setError('Could not take the photo: ' + (err instanceof Error ? err.message : String(err)))
       setTaking(false)
       return
     }
+    await queuePhoto(key, shotSide, dataUrl)
+    setTaking(false)
+  }
+
+  /** Queues a photo for this pack and side, moves on to the next side, and checks it. */
+  async function queuePhoto(key: string, shotSide: JointPackSide, dataUrl: string) {
     setQueue((p) => ({ ...p, [key]: { ...p[key], [shotSide]: dataUrl } }))
     setSavedMsg('')
+    setError('')
     const stillNeeded = SIDES.filter((s) => s !== shotSide && !existing[s] && !pending[s])
     if (stillNeeded.length) setSide(stillNeeded[0])
     // ARC-652: check it straight away; a photo that looks wrong is offered for retaking.
     const { problems } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[] }))
     if (problems.length) setReview({ key, side: shotSide, dataUrl, problems })
-    setTaking(false)
+  }
+
+  /**
+   * ARC-662: a photo from the device's own camera (on an iPad, the Camera app's flash works there,
+   * which Safari doesn't let the page use). Afterwards the in-page preview is resumed, or reopened
+   * if iOS stopped it.
+   */
+  async function onNativePhoto(input: HTMLInputElement) {
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file || !asset || !jp.trim()) return
+    const key = activeKey
+    const shotSide = side
+    setTaking(true)
+    try {
+      await queuePhoto(key, shotSide, await compressImageFile(file, PHOTO_MAX_DIM, PHOTO_QUALITY))
+    } catch (err) {
+      setError('Could not read that photo: ' + (err instanceof Error ? err.message : String(err)))
+    } finally {
+      setTaking(false)
+    }
+    const track = streamRef.current?.getVideoTracks()[0]
+    if (!track || track.readyState === 'ended') {
+      setReady(false)
+      await startCamera()
+    } else {
+      await videoRef.current?.play().catch(() => {})
+    }
   }
 
   function retake() {
@@ -820,220 +924,325 @@ function JointPackCamera({
   const queuedPacks = Object.entries(queue).filter(([, sides]) => Object.keys(sides).length > 0)
   const queuedCount = queuedPacks.reduce((n, [, sides]) => n + Object.keys(sides).length, 0)
 
-  async function saveAll() {
+  /**
+   * Uploads these queued packs one after another. Saves run one at a time (chained), so an
+   * auto-save started by switching asset and a "Save" tap never upload the same pack twice.
+   */
+  function savePacks(packs: Array<[string, Pending]>): Promise<number> {
+    const run = async (): Promise<number> => {
+      if (!folderId.trim()) {
+        setError('Set a Google Drive destination folder in module settings first.')
+        return packs.length
+      }
+      setSavingCount((n) => n + 1)
+      setError('')
+      let saved = 0
+      let asUser = 0
+      const assetsSaved = new Set<string>()
+      const notes = new Set<string>()
+      const failures: string[] = []
+      for (const [key, sides] of packs) {
+        const [a, n] = key.split('::')
+        const photos = (Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, dataUrl]) => ({ side: s, dataUrl }))
+        try {
+          const r = await logFn.trigger({ building: buildingFor(a), asset: a, jointPackNumber: n, photos }).result
+          saved += photos.length
+          assetsSaved.add(a)
+          if (r.asUser) asUser += photos.length
+          r.notes.forEach((x) => notes.add(x))
+          // Only drop what was uploaded: a photo retaken meanwhile stays queued.
+          setQueue((p) => {
+            const cur = { ...(p[key] ?? {}) }
+            for (const ph of photos) if (cur[ph.side] === ph.dataUrl) delete cur[ph.side]
+            const next = { ...p, [key]: cur }
+            if (!Object.keys(cur).length) delete next[key]
+            return next
+          })
+        } catch (err) {
+          failures.push(`${a} ${n}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      setSavingCount((n) => n - 1)
+      if (saved) {
+        const how = asUser === saved ? ' under your Google account' : ''
+        const where = Array.from(assetsSaved).join(', ')
+        setSavedMsg(`Saved ${saved} photo${saved === 1 ? '' : 's'} for ${where} to Drive${how}.${notes.size ? ' ' + Array.from(notes).join(' ') : ''}`)
+        onLogged()
+      }
+      if (failures.length) setError('Some photos weren’t saved (they’re still queued): ' + failures.join('; '))
+      return failures.length
+    }
+    const next = saveChain.current.then(run, run)
+    saveChain.current = next.then(() => undefined)
+    return next
+  }
+
+  function saveAll() {
     if (!queuedCount) {
       setError('Capture at least one photo first.')
       return
     }
-    if (!folderId.trim()) {
-      setError('Set a Google Drive destination folder in module settings first.')
-      return
-    }
-    setSaving(true)
-    setError('')
-    setSavedMsg('')
-    let saved = 0
-    let asUser = 0
-    const notes = new Set<string>()
-    const failures: string[] = []
-    for (const [key, sides] of queuedPacks) {
-      const [a, n] = key.split('::')
-      const photos = (Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, dataUrl]) => ({ side: s, dataUrl }))
-      try {
-        const r = await logFn.trigger({ building: buildingFor(a), asset: a, jointPackNumber: n, photos }).result
-        saved += photos.length
-        if (r.asUser) asUser += photos.length
-        r.notes.forEach((x) => notes.add(x))
-        setQueue((p) => {
-          const next = { ...p }
-          delete next[key]
-          return next
-        })
-      } catch (err) {
-        failures.push(`${a} ${n}: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
-    setSaving(false)
-    if (saved) {
-      const how = asUser === saved ? ' under your Google account' : ''
-      setSavedMsg(`Saved ${saved} photo${saved === 1 ? '' : 's'} to Drive${how}.${notes.size ? ' ' + Array.from(notes).join(' ') : ''}`)
-      onLogged()
-    }
-    if (failures.length) setError('Some photos weren’t saved (they’re still queued): ' + failures.join('; '))
+    void savePacks(queuedPacks)
   }
 
-  const jpListId = `jp-list-${asset.replace(/\W+/g, '-')}`
+  /**
+   * ARC-654: picking another asset saves the photos queued for the one being left. The panel
+   * stays open so the joint pack can be picked next.
+   */
+  function switchAsset(next: string) {
+    if (next === asset) return
+    const leaving = queuedPacks.filter(([key]) => key.split('::')[0] === asset)
+    setReview(null)
+    changeAsset(next)
+    if (leaving.length) void savePacks(leaving)
+  }
 
-  return (
-    <Card>
-      <div className="as-split" style={{ padding: 4 }}>
-        <div className="stack-s">
-          {cameraError ? (
-            <div className="cam" role="alert" style={{ padding: 16, textAlign: 'center' }}>
-              <Icon name="camera" size={32} />
-              <span>{cameraError}</span>
-            </div>
-          ) : (
-            <div className="jp-cam">
-              {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-              <video ref={videoRef} className="sl-video jp-cam-video" playsInline muted aria-label="Live camera preview" />
-              {!ready && (
-                <div className="cam" style={{ position: 'absolute', inset: 0 }}>
-                  <Icon name="camera" size={32} />
-                  <span>Starting camera…</span>
-                </div>
-              )}
-              {review && (
-                <div className="jp-cam-review" role="alertdialog" aria-labelledby="jp-review-title">
-                  <img src={review.dataUrl} alt={`The ${review.side.toLowerCase()} photo just taken`} />
-                  <div className="stack-s">
-                    <b id="jp-review-title">The {review.side.toLowerCase()} photo may need retaking</b>
-                    <ul>
-                      {review.problems.map((p) => (
-                        <li key={p}>{p}</li>
-                      ))}
-                    </ul>
-                    <div className="row">
-                      <button type="button" className="btn btn-primary" onClick={retake}>
-                        <Icon name="camera" size={16} />
-                        Retake
-                      </button>
-                      <button type="button" className="btn btn-outline" onClick={() => setReview(null)}>
-                        Keep it
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-              {/* Controls on the preview itself, so on an iPad (where the form stacks below the
-                  video) the side and shutter are always in reach without scrolling. */}
-              <div className="jp-cam-top">
-                <span className="jp-cam-target">
-                  {asset && jp.trim() ? (
-                    <>
-                      <span className="mono">{asset}</span> · <span className="mono">{jp.trim()}</span>
-                    </>
-                  ) : (
-                    'Pick an asset and Joint Pack #'
-                  )}
-                </span>
-                <div className="jp-cam-sides" role="radiogroup" aria-label="Side to photograph">
-                  {SIDES.map((s) => (
-                    <button key={s} type="button" role="radio" aria-checked={side === s} className={'jp-cam-side' + (side === s ? ' on' : '')} onClick={() => setSide(s)}>
-                      {s}
-                      {pending[s] ? <span className="jp-cam-mark">queued</span> : existing[s] ? <span className="jp-cam-mark">✓</span> : null}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="jp-cam-bottom">
-                <span />
-                <button
-                  type="button"
-                  className="jp-shutter"
-                  disabled={!ready || !asset || !jp.trim() || taking || Boolean(review)}
-                  aria-label={`Take the ${side.toLowerCase()} photo`}
-                  title={`Take the ${side.toLowerCase()} photo`}
-                  onClick={capture}
-                >
-                  <span />
-                </button>
-                <button type="button" className="btn btn-primary jp-cam-save" disabled={saving || queuedCount === 0} onClick={saveAll}>
-                  {saving ? 'Saving…' : `Save (${queuedCount})`}
-                </button>
-              </div>
-            </div>
-          )}
-          <span className="muted">
-            The live camera stays on while you pick the next shot. Tap the round button to take the selected side. Each photo is checked for blur and lighting
-            straight after.{resolution ? ` Camera: ${resolution}.` : ''}
-          </span>
+  /** ARC-662: picking a joint pack closes the panel, back to the camera. */
+  function pickJp(n: string) {
+    setJp(n)
+    setNewJp('')
+    setPanelOpen(false)
+  }
+
+  /** Closing saves anything still queued first, so no photo is left behind. */
+  async function close() {
+    if (queuedCount && (await savePacks(queuedPacks)) > 0) return
+    onClose()
+  }
+
+  const saving = savingCount > 0
+  const aq = assetSearch.trim().toLowerCase()
+  const drawerAssets = aq ? assets.filter((a) => a.toLowerCase().includes(aq)) : assets
+  const queuedFor = (a: string) => queuedPacks.filter(([key]) => key.split('::')[0] === a).reduce((n, [, s]) => n + Object.keys(s).length, 0)
+
+  const overlay = (
+    <div className="jp-full" role="dialog" aria-modal="true" aria-label="Joint pack camera">
+      {cameraError ? (
+        <div className="cam jp-full-msg" role="alert">
+          <Icon name="camera" size={32} />
+          <span>{cameraError}</span>
         </div>
+      ) : (
+        // eslint-disable-next-line jsx-a11y/media-has-caption
+        <video ref={videoRef} className="jp-full-video" playsInline muted aria-label="Live camera preview" />
+      )}
+      {!ready && !cameraError && (
+        <div className="cam jp-full-msg">
+          <Icon name="camera" size={32} />
+          <span>Starting camera…</span>
+        </div>
+      )}
 
-        <div className="stack sl-form">
-          <div className="between">
-            <h2 className="h2">Capture</h2>
-            <button type="button" className="icon-btn" aria-label="Close camera" onClick={onClose}>
-              <Icon name="close" />
-            </button>
-          </div>
-          <div className="field">
-            <label htmlFor="jp-a">Asset</label>
-            <AssetPicker id="jp-a" options={assets} value={asset} onChange={(a) => a && changeAsset(a)} loading={false} />
-          </div>
-          <div className="field">
-            <label htmlFor="jp-n">Joint Pack #</label>
-            <input id="jp-n" className="input mono" list={jpListId} value={jp} placeholder="Pick below or type a new one" onChange={(e) => setJp(e.target.value)} />
-            <datalist id={jpListId}>
-              {assetRows.map((r) => (
-                <option key={r.jointPackNumber} value={r.jointPackNumber} />
+      {/* ARC-662: the native camera (the iPad's own Camera, which has the flash). Its photo is
+          queued for the current side and checked like any other. */}
+      <input ref={nativeRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onNativePhoto(e.target)} />
+
+      {review && (
+        <div className="jp-cam-review" role="alertdialog" aria-labelledby="jp-review-title">
+          <img src={review.dataUrl} alt={`The ${review.side.toLowerCase()} photo just taken`} />
+          <div className="stack-s">
+            <b id="jp-review-title">The {review.side.toLowerCase()} photo may need retaking</b>
+            <ul>
+              {review.problems.map((p) => (
+                <li key={p}>{p}</li>
               ))}
-            </datalist>
-            {assetRows.length > 0 && (
-              <div className="row" role="group" aria-label="Existing joint packs">
-                {assetRows.map((r) => {
-                  const k = packKey(asset, r.jointPackNumber)
-                  const q = Object.keys(queue[k] ?? {}).length
-                  const left = 3 - doneCount(r)
-                  return (
-                    <button key={r.jointPackNumber} type="button" className={'mini-btn' + (jp.trim() === r.jointPackNumber ? ' ok' : '')} aria-pressed={jp.trim() === r.jointPackNumber} onClick={() => setJp(r.jointPackNumber)}>
-                      <span className="mono">{r.jointPackNumber}</span>
-                      <span className="muted" style={{ fontSize: 11 }}>{left === 0 ? '✓' : q ? `${q} queued` : `${left} left`}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-            {jp.trim() && !activeRow && <span className="muted">New joint pack. It&apos;s created when you save.</span>}
-          </div>
-          <div className="field">
-            <span className="flabel">Side</span>
-            <Seg<JointPackSide>
-              label="Side"
-              value={side}
-              onChange={setSide}
-              options={SIDES.map((s) => ({ value: s, label: `${s}${pending[s] ? ' · queued' : existing[s] ? ' ✓' : ''}` }))}
-            />
-            {existing[side] && !pending[side] && <span className="muted">Already photographed. A new capture replaces it.</span>}
-          </div>
-          <div className="row">
-            {cameraError ? null : <span className="muted">Take photos with the round button on the camera.</span>}
-            <button type="button" className="btn btn-primary" disabled={saving || queuedCount === 0} onClick={saveAll}>
-              {saving ? 'Saving…' : `Save photos (${queuedCount} queued)`}
-            </button>
-          </div>
-          {savedMsg && (
-            <span className="muted" role="status" style={{ color: 'var(--lp-ink)' }}>
-              {savedMsg}
-            </span>
-          )}
-          {error && (
-            <span className="muted" role="alert" style={{ color: '#d64545' }}>
-              {error}
-            </span>
-          )}
-          {queuedPacks.length > 0 && (
-            <div className="stack-s">
-              <span className="lbl">Queued</span>
-              {queuedPacks.map(([key, sides]) => {
-                const [a, n] = key.split('::')
-                return (
-                  <div className="stack-s" key={key}>
-                    <span className="muted">
-                      <span className="mono">{a}</span> · {n}
-                    </span>
-                    <div className="thumbs">
-                      {(Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, url]) => (
-                        <PhotoSlot key={s} side={s} queued={url} alt={`${a} ${n} ${s}`} onRemoveQueued={() => removeQueued(key, s)} />
-                      ))}
-                    </div>
-                  </div>
-                )
-              })}
+            </ul>
+            <div className="row">
+              <button type="button" className="btn btn-primary" onClick={retake}>
+                <Icon name="camera" size={16} />
+                Retake
+              </button>
+              <button type="button" className="btn btn-outline" onClick={() => setReview(null)}>
+                Keep it
+              </button>
             </div>
-          )}
+          </div>
         </div>
+      )}
+
+      <div className="jp-cam-top">
+        <button type="button" className="jp-pill" aria-label="Close camera" title={queuedCount ? 'Save and close' : 'Close'} disabled={saving} onClick={() => void close()}>
+          <Icon name="close" size={18} />
+        </button>
+        <div className="jp-cam-sides" role="radiogroup" aria-label="Side to photograph">
+          {SIDES.map((s) => (
+            <button key={s} type="button" role="radio" aria-checked={side === s} className={'jp-cam-side' + (side === s ? ' on' : '')} onClick={() => setSide(s)}>
+              {s}
+              {pending[s] ? <span className="jp-cam-mark">queued</span> : existing[s] ? <span className="jp-cam-mark">✓</span> : null}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="jp-pill jp-pill-target" aria-expanded={panelOpen} aria-controls="jp-panel" onClick={() => setPanelOpen(true)}>
+          <span className="jp-cam-target">
+            {asset ? <span className="mono">{asset}</span> : 'Pick an asset'}
+            {jp.trim() ? (
+              <>
+                {' · '}
+                <span className="mono">{jp.trim()}</span>
+              </>
+            ) : null}
+          </span>
+          <Icon name="list" size={18} />
+        </button>
       </div>
-    </Card>
+
+      {(savedMsg || error || saving) && (
+        <div className={'jp-toast' + (error ? ' err' : '')} role={error ? 'alert' : 'status'}>
+          {error || (saving ? 'Saving…' : savedMsg)}
+        </div>
+      )}
+
+      <div className="jp-cam-bottom">
+        <span className="jp-cam-left">
+          <button
+            type="button"
+            className={'jp-pill jp-cam-flash' + (flashMode && flashOn ? ' on' : '')}
+            aria-pressed={Boolean(flashMode) && flashOn}
+            disabled={!flashMode}
+            title={flashMode ? (flashOn ? 'Flash on: tap to turn off' : 'Flash off: tap to turn on') : 'This browser can’t switch the flash on. Use Native camera for the flash.'}
+            onClick={() => setFlashOn((v) => !v)}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill={flashMode && flashOn ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+            </svg>
+            {flashMode ? (flashOn ? 'Flash on' : 'Flash off') : 'No flash'}
+          </button>
+          <button type="button" className="jp-pill" disabled={!asset || !jp.trim() || taking || Boolean(review)} title="Open the device's own camera, which has the flash" onClick={() => nativeRef.current?.click()}>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill="currentColor" />
+            </svg>
+            Native camera
+          </button>
+          <span className="jp-cam-res">{resolution ? `Camera ${resolution}` : ''}</span>
+        </span>
+        <button
+          type="button"
+          className="jp-shutter"
+          disabled={!ready || !asset || !jp.trim() || taking || Boolean(review)}
+          aria-label={`Take the ${side.toLowerCase()} photo`}
+          title={`Take the ${side.toLowerCase()} photo`}
+          onClick={capture}
+        >
+          <span />
+        </button>
+        <button type="button" className="btn btn-primary jp-cam-save" disabled={saving || queuedCount === 0} onClick={saveAll}>
+          {saving ? 'Saving…' : `Save (${queuedCount})`}
+        </button>
+      </div>
+
+      {panelOpen && (
+        <>
+          <div className="jp-scrim" onClick={() => setPanelOpen(false)} />
+          <aside id="jp-panel" className="jp-panel surface" aria-label="Choose joint pack and asset">
+            <div className="side-head">
+              <div className="stack-s" style={{ gap: 0, minWidth: 0 }}>
+                <span className="lbl">Now photographing</span>
+                <h2 className="h2 mono" style={{ overflowWrap: 'anywhere' }}>
+                  {asset || 'No asset'}
+                  {jp.trim() ? ` · ${jp.trim()}` : ''}
+                </h2>
+              </div>
+              <button type="button" className="icon-btn" aria-label="Close panel" onClick={() => setPanelOpen(false)}>
+                <Icon name="close" />
+              </button>
+            </div>
+
+            <div className="jp-panel-body">
+              <section className="stack-s" aria-labelledby="jp-panel-jp">
+                <span className="lbl" id="jp-panel-jp">
+                  Joint pack · <span className="mono">{asset}</span>
+                </span>
+                {assetRows.length > 0 ? (
+                  <ul className="jp-asset-list">
+                    {assetRows.map((r) => {
+                      const k = packKey(asset, r.jointPackNumber)
+                      const q = Object.keys(queue[k] ?? {}).length
+                      const left = 3 - doneCount(r)
+                      const on = jp.trim() === r.jointPackNumber
+                      return (
+                        <li key={r.jointPackNumber}>
+                          <button type="button" className={'jp-asset-item' + (on ? ' on' : '')} aria-current={on ? 'true' : undefined} onClick={() => pickJp(r.jointPackNumber)}>
+                            <span className="mono">{r.jointPackNumber}</span>
+                            <span className="muted">{left === 0 ? 'All 3 sides done' : `${left} side${left === 1 ? '' : 's'} left`}{q ? ` · ${q} queued` : ''}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <span className="muted">No joint packs yet for this asset.</span>
+                )}
+                <form
+                  className="row"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (newJp.trim()) pickJp(newJp.trim())
+                  }}
+                >
+                  <input className="input mono" style={{ flex: 1, minWidth: 0 }} value={newJp} placeholder="New Joint Pack #" aria-label="New Joint Pack #" onChange={(e) => setNewJp(e.target.value)} />
+                  <button type="submit" className="btn btn-outline" disabled={!newJp.trim()}>
+                    Use
+                  </button>
+                </form>
+              </section>
+
+              <section className="stack-s" aria-labelledby="jp-panel-assets">
+                <span className="lbl" id="jp-panel-assets">
+                  Asset
+                </span>
+                <input className="input" type="search" placeholder="Search assets" aria-label="Search assets" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)} />
+                {queuedFor(asset) > 0 && <span className="muted">Picking another asset saves the {queuedFor(asset)} photo(s) queued for {asset}.</span>}
+                <ul className="jp-asset-list">
+                  {drawerAssets.map((a) => {
+                    const s = summarize(a, rowsByAsset.get(a) ?? [], buildingFor(a))
+                    const q = queuedFor(a)
+                    return (
+                      <li key={a}>
+                        <button type="button" className={'jp-asset-item' + (a === asset ? ' on' : '')} aria-current={a === asset ? 'true' : undefined} onClick={() => switchAsset(a)}>
+                          <span className="mono">{a}</span>
+                          <span className="muted">
+                            {s.packs ? `${s.done}/${s.total} sides` : 'No joint packs yet'}
+                            {q ? ` · ${q} queued` : ''}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                  {!drawerAssets.length && <li className="muted">No assets match.</li>}
+                </ul>
+              </section>
+
+              {queuedPacks.length > 0 && (
+                <section className="stack-s">
+                  <span className="lbl">Queued</span>
+                  {queuedPacks.map(([key, sides]) => {
+                    const [a, n] = key.split('::')
+                    return (
+                      <div className="stack-s" key={key}>
+                        <span className="muted">
+                          <span className="mono">{a}</span> · {n}
+                        </span>
+                        <div className="thumbs">
+                          {(Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, url]) => (
+                            <PhotoSlot key={s} side={s} queued={url} alt={`${a} ${n} ${s}`} onRemoveQueued={() => removeQueued(key, s)} />
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+            </div>
+            <div className="jp-panel-foot">
+              <button type="button" className="btn btn-primary" style={{ width: '100%' }} disabled={saving || queuedCount === 0} onClick={saveAll}>
+                {saving ? 'Saving…' : `Save photos (${queuedCount} queued)`}
+              </button>
+            </div>
+          </aside>
+        </>
+      )}
+    </div>
   )
+
+  return createPortal(overlay, document.querySelector('.as-root') ?? document.body)
 }
