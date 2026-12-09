@@ -281,6 +281,11 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   asset's sides done and queued. **Picking another asset saves the photos queued for the one
   being left**, in the background. Closing the camera saves anything still queued first, and
   stays open if a save fails. Saves run one at a time, so the same pack is never uploaded twice.
+- **Flash (ARC-657).** A toggle at the bottom left of the camera preview, **on by default**.
+  When the camera opens, the app checks what the browser allows. Where `ImageCapture` can fire
+  the real flash (Chrome/Android), it fires with the photo. Where only the light (`torch`) can be
+  switched, it's turned on for about half a second while the photo is taken. Where neither works
+  (Safari on many iPads, or a camera with no flash), the toggle shows "No flash" and is disabled.
 - **Photo resolution and quality check (ARC-652).** The in-page camera asks for the camera's
   highest resolution (ideal 4096×3072; without it browsers give 640×480). Where the browser has
   `ImageCapture` (Chrome/Android) it takes a full-resolution still instead of a video frame.

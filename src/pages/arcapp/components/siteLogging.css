@@ -34,6 +34,12 @@
 .jp-full-side{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border-radius:0 !important}
 .jp-cam-assets{display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:60%;padding:0 14px;border:0;border-radius:9999px;background:rgba(20,23,24,.72);color:#fff;cursor:pointer}
 .jp-cam-assets:focus-visible{outline:2px solid #fff;outline-offset:2px}
+/* ARC-657: the flash toggle, bottom left of the preview. */
+.jp-cam-left{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.jp-cam-flash{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:0;border-radius:9999px;background:rgba(20,23,24,.72);color:#fff;font:600 14px/1 'Roboto',sans-serif;cursor:pointer}
+.jp-cam-flash.on{background:#ffd54a;color:#141718}
+.jp-cam-flash:disabled{opacity:.55;cursor:not-allowed}
+.jp-cam-flash:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .jp-cam-res{color:#fff;opacity:.75;font:400 12px/1.4 'Roboto',sans-serif;text-shadow:0 1px 2px rgba(0,0,0,.6)}
 .jp-asset-btn{justify-content:space-between;width:100%}
 .jp-scrim{position:absolute;inset:0;z-index:3;background:rgba(0,0,0,.45)}

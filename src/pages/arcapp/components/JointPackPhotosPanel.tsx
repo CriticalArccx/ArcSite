@@ -19,9 +19,37 @@ import './siteLogging.css'
 
 /** ImageCapture (Chrome/Android): a full-resolution still from the camera, not a video frame. */
 type ImageCaptureLike = {
-  takePhoto(settings?: { imageWidth?: number; imageHeight?: number }): Promise<Blob>
-  getPhotoCapabilities?(): Promise<{ imageWidth?: { max?: number }; imageHeight?: { max?: number } }>
+  takePhoto(settings?: { imageWidth?: number; imageHeight?: number; fillLightMode?: string }): Promise<Blob>
+  getPhotoCapabilities?(): Promise<{ imageWidth?: { max?: number }; imageHeight?: { max?: number }; fillLightMode?: string[] }>
 }
+
+/**
+ * ARC-657: how this camera's flash can be used from the page, if at all.
+ * - 'fill': ImageCapture can fire the real flash with the photo (Chrome/Android).
+ * - 'torch': the light can be switched on; it's turned on just for the photo.
+ * - null: the browser can't control it (Safari on many iPads), or there's no flash.
+ */
+type FlashMode = 'fill' | 'torch' | null
+
+async function detectFlash(track: MediaStreamTrack): Promise<FlashMode> {
+  if (ImageCaptureCtor) {
+    try {
+      const caps = await new ImageCaptureCtor(track).getPhotoCapabilities?.()
+      if (caps?.fillLightMode?.includes('flash')) return 'fill'
+    } catch {
+      // Not available: try the torch below.
+    }
+  }
+  const caps = (track.getCapabilities?.() ?? {}) as { torch?: boolean }
+  return caps.torch ? 'torch' : null
+}
+
+function setTorch(track: MediaStreamTrack, on: boolean): Promise<void> {
+  return track.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] }).catch(() => {})
+}
+
+/** Time for the camera's exposure to settle once the light is on. */
+const TORCH_SETTLE_MS = 450
 const ImageCaptureCtor = (globalThis as unknown as { ImageCapture?: new (track: MediaStreamTrack) => ImageCaptureLike }).ImageCapture
 
 /**
@@ -36,14 +64,24 @@ const CAMERA_CONSTRAINTS: MediaTrackConstraints = {
 }
 
 /** The photo to take: a full-resolution still where the browser can, otherwise the video frame. */
-async function takeStill(video: HTMLVideoElement, track: MediaStreamTrack | undefined): Promise<string> {
+async function takeStill(video: HTMLVideoElement, track: MediaStreamTrack | undefined, flash: FlashMode = null): Promise<string> {
+  if (flash === 'torch' && track) {
+    await setTorch(track, true)
+    await new Promise((r) => setTimeout(r, TORCH_SETTLE_MS))
+    try {
+      // The frame from the lit stream: a separate still can reset the light on some phones.
+      return toJpeg(video, video.videoWidth, video.videoHeight)
+    } finally {
+      await setTorch(track, false)
+    }
+  }
   if (ImageCaptureCtor && track) {
     try {
       const ic = new ImageCaptureCtor(track)
       const caps = await ic.getPhotoCapabilities?.().catch(() => undefined)
       const w = caps?.imageWidth?.max
       const h = caps?.imageHeight?.max
-      const blob = await ic.takePhoto(w && h ? { imageWidth: w, imageHeight: h } : undefined)
+      const blob = await ic.takePhoto({ ...(w && h ? { imageWidth: w, imageHeight: h } : {}), ...(flash === 'fill' ? { fillLightMode: 'flash' } : {}) })
       const bmp = await createImageBitmap(blob)
       try {
         return toJpeg(bmp, bmp.width, bmp.height)
@@ -731,6 +769,9 @@ function JointPackCamera({
   /** ARC-652: a photo the quality check flagged, waiting for Retake or Keep. */
   const [review, setReview] = useState<{ key: string; side: JointPackSide; dataUrl: string; problems: string[] } | null>(null)
   const [resolution, setResolution] = useState('')
+  /** ARC-657: flash for photos, on by default where the camera's flash can be used. */
+  const [flashMode, setFlashMode] = useState<FlashMode>(null)
+  const [flashOn, setFlashOn] = useState(true)
 
   // Opening the camera from a specific joint pack points it there without restarting the stream.
   useEffect(() => {
@@ -777,6 +818,7 @@ function JointPackCamera({
         const track = stream.getVideoTracks()[0]
         // Keep refocusing as the camera moves, where the browser supports it (Chrome/Android).
         await track?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => {})
+        if (track) void detectFlash(track).then((m) => !cancelled && setFlashMode(m))
         if (videoRef.current) {
           videoRef.current.srcObject = stream
           await videoRef.current.play()
@@ -803,7 +845,7 @@ function JointPackCamera({
     setTaking(true)
     let dataUrl: string
     try {
-      dataUrl = await takeStill(video, streamRef.current?.getVideoTracks()[0])
+      dataUrl = await takeStill(video, streamRef.current?.getVideoTracks()[0], flashOn ? flashMode : null)
     } catch (err) {
       setError('Could not take the photo: ' + (err instanceof Error ? err.message : String(err)))
       setTaking(false)
@@ -988,7 +1030,22 @@ function JointPackCamera({
               </div>
             </div>
             <div className="jp-cam-bottom">
-              <span className="jp-cam-res">{resolution ? `Camera ${resolution}` : ''}</span>
+              <span className="jp-cam-left">
+                <button
+                  type="button"
+                  className={'jp-cam-flash' + (flashMode && flashOn ? ' on' : '')}
+                  aria-pressed={Boolean(flashMode) && flashOn}
+                  disabled={!flashMode}
+                  title={flashMode ? (flashOn ? 'Flash on: tap to turn off' : 'Flash off: tap to turn on') : "This browser can't control the camera's flash on this device"}
+                  onClick={() => setFlashOn((v) => !v)}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill={flashMode && flashOn ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                  </svg>
+                  {flashMode ? (flashOn ? 'Flash on' : 'Flash off') : 'No flash'}
+                </button>
+                <span className="jp-cam-res">{resolution ? `Camera ${resolution}` : ''}</span>
+              </span>
               <button
                 type="button"
                 className="jp-shutter"
