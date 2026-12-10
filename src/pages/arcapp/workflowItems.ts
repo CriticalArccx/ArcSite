@@ -29,6 +29,29 @@ export const FALLBACK_WORKFLOW_ITEMS: WorkflowItem[] = [
   { key: 'scaaf_study', label: 'SCAAF Study Information', description: 'SCAAF study data captured against the activity.', sortOrder: 80, enabled: true },
 ]
 
+/**
+ * ARC-703: the "Other" activity. A workflow that includes it applies to every activity that has
+ * no workflow of its own, like a default. Stored in `arcapp_workflows.activities` as this reserved
+ * value, so a real activity called "Other" can't clash with it. Only one workflow can hold it
+ * (the same rule as any activity).
+ */
+export const OTHER_ACTIVITY = '__other__'
+export const OTHER_ACTIVITY_LABEL = 'Other'
+
+/** How an activity in a workflow is shown: the reserved "Other" value reads as "Other". */
+export function activityLabel(a: string): string {
+  return a === OTHER_ACTIVITY ? OTHER_ACTIVITY_LABEL : a
+}
+
+/**
+ * The workflow for an activity: the one that lists it, otherwise the "Other" workflow if there
+ * is one, otherwise none (the drawer then shows every enabled item).
+ */
+export function workflowForActivity<W extends { activities: string[] }>(workflows: W[], activity: string): W | undefined {
+  const act = (activity || '').trim().toLowerCase()
+  return workflows.find((w) => w.activities.some((a) => a !== OTHER_ACTIVITY && a.trim().toLowerCase() === act)) ?? workflows.find((w) => w.activities.includes(OTHER_ACTIVITY))
+}
+
 /** key → label lookup, tolerant of keys that are no longer in the catalog. */
 export function itemLabels(items: WorkflowItem[]): Record<string, string> {
   return Object.fromEntries(items.map((i) => [i.key, i.label]))

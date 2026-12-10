@@ -6,7 +6,7 @@ import { fmtDate, fmtOffset } from '../utils'
 import { getChecklist } from '../checklists'
 import TamperSealSection, { type SealPayloadRow } from './TamperSealSection'
 import RtftSection, { type RtftPayload } from './RtftSection'
-import { FALLBACK_WORKFLOW_ITEMS, type WorkflowItem } from '../workflowItems'
+import { FALLBACK_WORKFLOW_ITEMS, workflowForActivity, type WorkflowItem } from '../workflowItems'
 import { activityStatus } from './ScheduleTable'
 import { useActivityPaneSlot } from './activityPane'
 import { useWide } from './WorkViews'
@@ -147,8 +147,9 @@ function ActivityBody(props: Props & { row: ScheduleRow }) {
   const itemLabel = (key: string) => catalog.find((i) => i.key === key)?.label ?? key
   const itemDescription = (key: string) => catalog.find((i) => i.key === key)?.description ?? ''
 
-  const wf = workflows.find((w) => w.activities.some((a) => a.trim().toLowerCase() === (row.activity || '').trim().toLowerCase()))
-  // No configured workflow ⇒ show every enabled item, in catalog order.
+  // The activity's own workflow, else the "Other" workflow (ARC-703).
+  const wf = workflowForActivity(workflows, row.activity || '')
+  // No workflow at all ⇒ show every enabled item, in catalog order.
   const orderedItems = (wf && wf.items.length ? wf.items.filter((k) => validItems.has(k)) : catalog.filter((i) => i.enabled).map((i) => i.key)).filter((k) => validItems.has(k))
 
   const DEFAULT_DESC: Record<string, string> = {

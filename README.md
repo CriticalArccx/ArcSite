@@ -1407,6 +1407,14 @@ do. Five items have hand-written forms in `ActivityDrawer` (`late_time_personnel
 "not configured yet" placeholder until their behavior is specified. `launchpad_status` was removed
 — its schedule-status info duplicated the always-present Activity Result field.
 
+**"Other" workflow (ARC-703).** The activity picker in the workflow form has an **Other** option
+at the top. A workflow that includes it applies to every activity without a workflow of its own,
+like a default (`workflowForActivity` in `workflowItems.ts`). An activity's own workflow always
+wins. With no Other workflow, the drawer shows every enabled item, as before. Other is stored in
+`arcapp_workflows.activities` as the reserved value `__other__`, so a real activity named "Other"
+can't clash with it. Like any activity, only one workflow can hold it, and it can sit alongside
+specific activities in that workflow.
+
 ## Setup
 
 ```bash
