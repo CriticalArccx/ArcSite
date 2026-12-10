@@ -20,6 +20,10 @@
 .jp-cam-side.on{background:#4ebd4f;color:#141718}
 .jp-cam-side:focus-visible,.jp-shutter:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .jp-cam-mark{font:600 10px/1 'Roboto',sans-serif;opacity:.85}
+/* ARC-697: upper and lower joint packs, one row of sides each. */
+.jp-cam-shots{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.jp-cam-level{display:inline-flex;align-items:center;min-width:56px;padding:0 8px 0 12px;color:#fff;font:700 13px/1 'Roboto',sans-serif;letter-spacing:.02em}
+.jp-pair{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--neutrals-lightmode-light-mode-Subtle);border-radius:10px}
 /* ARC-664: a queued photo the quality check flagged (blurry, too dark, ...). */
 .jp-cam-mark.bad{opacity:1;padding:2px 6px;border-radius:9999px;background:#d64545;color:#fff}
 .sl-photo.flagged{box-shadow:inset 0 0 0 3px #d64545}

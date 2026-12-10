@@ -283,6 +283,14 @@ different spreadsheet from CxAlloy's. `useGetJointPackData`/`useLogJointPackPhot
   background, and the panel stays open to pick its joint pack. Closing the camera saves anything
   still queued first, and stays open if a save fails. Saves run one at a time, so the same pack
   is never uploaded twice.
+- **Upper and lower as one (ARC-697).** JPU-… and JPL-… packs with the same rest of the number
+  (JPU-R04-MDA-04 / JPL-R04-MDA-04) are one choice (`groupFor` / `groupPacks`). The camera shows
+  two rows, Upper Top/Side/Bottom with Lower Top/Side/Bottom below. After each photo it moves on
+  to the next shot that still needs one, from Upper Top to Lower Bottom. Choosing a pair starts at
+  its first missing shot. The panel lists each pair once, and a number typed without JPU/JPL
+  starts a new pair. The Joint Packs page groups a pair's two packs, and pack counts count a pair
+  as one. Each pack is still its own sheet row and its own files in Drive. A pack numbered any
+  other way stays on its own, with one row of sides.
 - **Docked panel (ARC-663).** On screens 700px and wider (any iPad, either orientation), the
   joint pack and asset panel stays docked on the right the whole time the camera is open. It is
   narrow (250–310px), so the preview keeps the rest of the screen. While docked, there is no
