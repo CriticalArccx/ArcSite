@@ -129,6 +129,46 @@ function byPackNumber(a: JointPackRow, b: JointPackRow) {
 }
 const packKey = (asset: string, jp: string) => `${asset}::${jp}`
 
+/**
+ * ARC-697: the upper (JPU-…) and lower (JPL-…) joint packs with the same rest of the number, such
+ * as JPU-R04-MDA-04 and JPL-R04-MDA-04, are one choice: photographed together, upper Top, Side,
+ * Bottom, then lower Top, Side, Bottom. Each is still its own row in the sheet and its own files
+ * in Drive. A pack numbered any other way stays on its own.
+ */
+type Level = 'Upper' | 'Lower'
+const LEVELS: Level[] = ['Upper', 'Lower']
+const LEVEL_PREFIX: Record<Level, string> = { Upper: 'JPU', Lower: 'JPL' }
+
+function splitPack(n: string): { base: string; level: Level | null } {
+  const m = /^JP([UL])[-_ ]?(.+)$/i.exec(n.trim())
+  return m ? { base: m[2], level: m[1].toUpperCase() === 'U' ? 'Upper' : 'Lower' } : { base: n.trim(), level: null }
+}
+
+/** One choosable joint pack: an upper/lower pair, or a pack numbered some other way. */
+type PackGroup = { id: string; label: string; packs: Array<{ level: Level | null; jp: string }> }
+
+/** The group a pack number belongs to; a pair's missing half gets the matching number. */
+function groupFor(n: string, rows: JointPackRow[]): PackGroup {
+  const { base, level } = splitPack(n)
+  if (!level) return { id: n.trim(), label: n.trim(), packs: [{ level: null, jp: n.trim() }] }
+  const find = (l: Level) =>
+    rows.find((r) => {
+      const p = splitPack(r.jointPackNumber)
+      return p.level === l && p.base.toLowerCase() === base.toLowerCase()
+    })?.jointPackNumber ?? `${LEVEL_PREFIX[l]}-${base}`
+  return { id: `pair:${base.toLowerCase()}`, label: base, packs: LEVELS.map((l) => ({ level: l, jp: find(l) })) }
+}
+
+/** An asset's joint packs as choices, in number order. */
+function groupPacks(rows: JointPackRow[]): PackGroup[] {
+  const seen = new Map<string, PackGroup>()
+  for (const r of rows) {
+    const g = groupFor(r.jointPackNumber, rows)
+    if (!seen.has(g.id)) seen.set(g.id, g)
+  }
+  return Array.from(seen.values()).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+}
+
 type AssetSummary = { asset: string; building: string; packs: number; done: number; total: number; status: Status; label: string }
 
 function summarize(asset: string, rows: JointPackRow[], fallbackBuilding: string): AssetSummary {
@@ -136,7 +176,7 @@ function summarize(asset: string, rows: JointPackRow[], fallbackBuilding: string
   const total = rows.length * 3
   const status: Status = done === 0 ? 'notStarted' : done < total ? 'partial' : 'success'
   const label = status === 'notStarted' ? 'Not started' : status === 'partial' ? 'Partly photographed' : 'Complete'
-  return { asset, building: rows[0]?.building || fallbackBuilding, packs: rows.length, done, total, status, label }
+  return { asset, building: rows[0]?.building || fallbackBuilding, packs: groupPacks(rows).length, done, total, status, label }
 }
 
 /** One photo slot: the saved Drive photo, a queued (not yet saved) capture, or an empty placeholder. */
@@ -224,8 +264,10 @@ export default function JointPackPhotosPanel() {
 
   const totals = useMemo(() => {
     const sidesOutstanding = rows.reduce((sum, r) => sum + (3 - doneCount(r)), 0)
-    return { packs: rows.length, sidesOutstanding }
-  }, [rows])
+    let packs = 0
+    for (const list of rowsByAsset.values()) packs += groupPacks(list).length
+    return { packs, sidesOutstanding }
+  }, [rows, rowsByAsset])
 
   const [view, setView] = useState<View>('list')
   const [search, setSearch] = useState('')
@@ -542,22 +584,35 @@ function JointPackAssetDetail({
         <span className="muted">{building}</span>
       </div>
       {list.length === 0 && <p className="muted" style={{ margin: 0 }}>No joint packs logged for this asset yet. Start the first one below.</p>}
-      {list.map((r) => (
-        <JointPackRowItem
-          key={r.jointPackNumber}
-          row={r}
-          building={building}
-          asset={asset}
-          folderId={folderId}
-          open={openNumber === r.jointPackNumber}
-          isNew={r.row === 0 && isNew && r.jointPackNumber === openNumber}
-          onToggle={() => setOpenNumber(openNumber === r.jointPackNumber ? null : r.jointPackNumber)}
-          onShoot={() => onShoot(r.jointPackNumber)}
-          onLogged={() => {
-            onLogged()
-            setOpenNumber(null)
-          }}
-        />
+      {groupPacks(list).map((g) => (
+        <div key={g.id} className={g.packs.length > 1 ? 'jp-pair' : undefined}>
+          {g.packs.length > 1 && (
+            <span className="lbl">
+              Joint pack <span className="mono">{g.label}</span> · upper &amp; lower
+            </span>
+          )}
+          {g.packs.map((p) => {
+            const r = list.find((x) => x.jointPackNumber === p.jp)
+            if (!r) return null
+            return (
+              <JointPackRowItem
+                key={r.jointPackNumber}
+                row={r}
+                building={building}
+                asset={asset}
+                folderId={folderId}
+                open={openNumber === r.jointPackNumber}
+                isNew={r.row === 0 && isNew && r.jointPackNumber === openNumber}
+                onToggle={() => setOpenNumber(openNumber === r.jointPackNumber ? null : r.jointPackNumber)}
+                onShoot={() => onShoot(r.jointPackNumber)}
+                onLogged={() => {
+                  onLogged()
+                  setOpenNumber(null)
+                }}
+              />
+            )
+          })}
+        </div>
       ))}
       <div className="stack-s sl-form" style={{ paddingTop: 8, borderTop: '1px solid var(--neutrals-lightmode-light-mode-Subtle)' }}>
         <label className="flabel" htmlFor="jp-new">
@@ -845,7 +900,7 @@ function JointPackCamera({
   function changeAsset(a: string) {
     setAsset(a)
     // The previous Joint Pack # belongs to the asset we just left.
-    setJp(rowsByAsset.get(a)?.[0]?.jointPackNumber ?? '')
+    setJp(groupPacks(rowsByAsset.get(a) ?? [])[0]?.packs[0]?.jp ?? '')
   }
 
   const activeRow = assetRows.find((r) => r.jointPackNumber === jp.trim())
@@ -853,11 +908,26 @@ function JointPackCamera({
   const activeKey = packKey(asset, jp.trim())
   const pending = queue[activeKey] ?? {}
 
-  // Jump to the first side that still needs a photo whenever the pack changes.
+  // ARC-697: the pair (or single pack) being photographed, and its shots in order:
+  // upper Top, Side, Bottom, then lower Top, Side, Bottom.
+  const group = jp.trim() ? groupFor(jp, assetRows) : null
+  const shots = (group?.packs ?? []).flatMap((p) => SIDES.map((s) => ({ jp: p.jp, side: s, level: p.level })))
+  const existingOf = (n: string) => {
+    const r = assetRows.find((x) => x.jointPackNumber === n)
+    return r ? sideUrls(r) : { Top: '', Side: '', Bottom: '' }
+  }
+  const pendingOf = (n: string): Pending => queue[packKey(asset, n)] ?? {}
+  const needed = (sh: { jp: string; side: JointPackSide }) => !existingOf(sh.jp)[sh.side] && !pendingOf(sh.jp)[sh.side]
+  const levelOf = (n: string) => splitPack(n).level
+
+  // Whenever the pair changes, start at its first shot that still needs a photo.
   useEffect(() => {
-    setSide(SIDES.find((s) => !existing[s] && !pending[s]) ?? 'Top')
+    const first = shots.find(needed) ?? shots[0]
+    if (!first) return
+    setJp(first.jp)
+    setSide(first.side)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeKey])
+  }, [asset, group?.id])
 
   /** Opens (or reopens) the in-page camera stream. */
   async function startCamera() {
@@ -927,8 +997,15 @@ function JointPackCamera({
     setQueue((p) => ({ ...p, [key]: { ...p[key], [shotSide]: dataUrl } }))
     setSavedMsg('')
     setError('')
-    const stillNeeded = SIDES.filter((s) => s !== shotSide && !existing[s] && !pending[s])
-    if (stillNeeded.length) setSide(stillNeeded[0])
+    // Move on to the next shot that still needs a photo, in order (ARC-697).
+    const shotJp = key.slice(key.indexOf('::') + 2)
+    const at = shots.findIndex((sh) => sh.jp === shotJp && sh.side === shotSide)
+    const order = at >= 0 ? [...shots.slice(at + 1), ...shots.slice(0, at)] : shots
+    const next = order.find((sh) => !(sh.jp === shotJp && sh.side === shotSide) && needed(sh))
+    if (next) {
+      setJp(next.jp)
+      setSide(next.side)
+    }
     // ARC-652: check it straight away; a photo that looks wrong is offered for retaking.
     const { problems, label } = await checkPhoto(dataUrl).catch(() => ({ problems: [] as string[], label: '' }))
     setFlags((f) => {
@@ -971,7 +1048,11 @@ function JointPackCamera({
   function retake() {
     if (!review) return
     removeQueued(review.key, review.side)
-    if (review.key === activeKey) setSide(review.side)
+    const [a, n] = review.key.split('::')
+    if (a === asset) {
+      setJp(n)
+      setSide(review.side)
+    }
     setReview(null)
   }
 
@@ -1075,12 +1156,18 @@ function JointPackCamera({
     if (leaving.length) void savePacks(leaving)
   }
 
-  /** ARC-662: picking a joint pack closes the panel, back to the camera. */
+  /**
+   * ARC-662: picking a joint pack closes the panel, back to the camera. ARC-697: a number typed
+   * without JPU/JPL is taken as an upper/lower pair.
+   */
   function pickJp(n: string) {
-    setJp(n)
+    const typed = n.trim()
+    setJp(splitPack(typed).level || !typed ? typed : `${LEVEL_PREFIX.Upper}-${typed}`)
     setNewJp('')
     setPanelOpen(false)
   }
+
+  const groupTitle = group ? (group.packs.length > 1 ? `${group.label} · ${levelOf(jp) ?? ''}` : group.label) : ''
 
   /** Closing saves anything still queued first, so no photo is left behind. */
   async function close() {
@@ -1143,21 +1230,45 @@ function JointPackCamera({
           <button type="button" className="jp-pill" aria-label="Close camera" title={queuedCount ? 'Save and close' : 'Close'} disabled={saving} onClick={() => void close()}>
             <Icon name="close" size={18} />
           </button>
-          <div className="jp-cam-sides" role="radiogroup" aria-label="Side to photograph">
-            {SIDES.map((s) => (
-              <button key={s} type="button" role="radio" aria-checked={side === s} className={'jp-cam-side' + (side === s ? ' on' : '')} onClick={() => setSide(s)}>
-                {s}
-                {pending[s] && flagFor(activeKey, s) ? (
-                  <span className="jp-cam-mark bad" title={`${flagFor(activeKey, s)}: consider retaking`}>
-                    ✗ {flagFor(activeKey, s)}
-                  </span>
-                ) : pending[s] ? (
-                  <span className="jp-cam-mark">queued</span>
-                ) : existing[s] ? (
-                  <span className="jp-cam-mark">✓</span>
-                ) : null}
-              </button>
-            ))}
+          <div className="jp-cam-shots">
+            {(group?.packs ?? [{ level: null, jp: '' }]).map((p) => {
+              const ex = existingOf(p.jp)
+              const pe = pendingOf(p.jp)
+              const k = packKey(asset, p.jp)
+              return (
+                <div key={p.jp || 'none'} className="jp-cam-sides" role="radiogroup" aria-label={p.level ? `${p.level} joint pack (${p.jp}) side` : 'Side to photograph'}>
+                  {p.level && <span className="jp-cam-level">{p.level}</span>}
+                  {SIDES.map((s) => {
+                    const on = jp.trim() === p.jp && side === s
+                    const fl = pe[s] ? flagFor(k, s) : ''
+                    return (
+                      <button
+                        key={s}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        className={'jp-cam-side' + (on ? ' on' : '')}
+                        onClick={() => {
+                          if (p.jp) setJp(p.jp)
+                          setSide(s)
+                        }}
+                      >
+                        {s}
+                        {fl ? (
+                          <span className="jp-cam-mark bad" title={`${fl}: consider retaking`}>
+                            ✗ {fl}
+                          </span>
+                        ) : pe[s] ? (
+                          <span className="jp-cam-mark">queued</span>
+                        ) : ex[s] ? (
+                          <span className="jp-cam-mark">✓</span>
+                        ) : null}
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })}
           </div>
           {docked ? (
             <span />
@@ -1165,10 +1276,10 @@ function JointPackCamera({
             <button type="button" className="jp-pill jp-pill-target" aria-expanded={panelOpen} aria-controls="jp-panel" onClick={() => setPanelOpen(true)}>
               <span className="jp-cam-target">
                 {asset ? <span className="mono">{asset}</span> : 'Pick an asset'}
-                {jp.trim() ? (
+                {groupTitle ? (
                   <>
                     {' · '}
-                    <span className="mono">{jp.trim()}</span>
+                    <span className="mono">{groupTitle}</span>
                   </>
                 ) : null}
               </span>
@@ -1210,8 +1321,8 @@ function JointPackCamera({
             type="button"
             className="jp-shutter"
             disabled={!ready || !asset || !jp.trim() || taking || Boolean(review)}
-            aria-label={`Take the ${side.toLowerCase()} photo`}
-            title={`Take the ${side.toLowerCase()} photo`}
+            aria-label={`Take the ${levelOf(jp) ? `${levelOf(jp)!.toLowerCase()} ` : ''}${side.toLowerCase()} photo`}
+            title={`Take the ${levelOf(jp) ? `${levelOf(jp)!.toLowerCase()} ` : ''}${side.toLowerCase()} photo`}
             onClick={capture}
           >
             <span />
@@ -1236,7 +1347,7 @@ function JointPackCamera({
                 <span className="lbl">Now photographing</span>
                 <h2 className="h2 mono" style={{ overflowWrap: 'anywhere' }}>
                   {asset || 'No asset'}
-                  {jp.trim() ? ` · ${jp.trim()}` : ''}
+                  {groupTitle ? ` · ${groupTitle}` : ''}
                 </h2>
               </div>
               {!docked && (
@@ -1253,16 +1364,24 @@ function JointPackCamera({
                 </span>
                 {assetRows.length > 0 ? (
                   <ul className="jp-asset-list">
-                    {assetRows.map((r) => {
-                      const k = packKey(asset, r.jointPackNumber)
-                      const q = Object.keys(queue[k] ?? {}).length
-                      const left = 3 - doneCount(r)
-                      const on = jp.trim() === r.jointPackNumber
+                    {groupPacks(assetRows).map((g) => {
+                      const on = group?.id === g.id
+                      const q = g.packs.reduce((n, p) => n + Object.keys(pendingOf(p.jp)).length, 0)
+                      const status = g.packs
+                        .map((p) => {
+                          const left = SIDES.filter((s) => !existingOf(p.jp)[s]).length
+                          const txt = left === 0 ? 'done' : `${left} left`
+                          return p.level ? `${p.level} ${txt}` : left === 0 ? 'All 3 sides done' : `${left} side${left === 1 ? '' : 's'} left`
+                        })
+                        .join(' · ')
                       return (
-                        <li key={r.jointPackNumber}>
-                          <button type="button" className={'jp-asset-item' + (on ? ' on' : '')} aria-current={on ? 'true' : undefined} onClick={() => pickJp(r.jointPackNumber)}>
-                            <span className="mono">{r.jointPackNumber}</span>
-                            <span className="muted">{left === 0 ? 'All 3 sides done' : `${left} side${left === 1 ? '' : 's'} left`}{q ? ` · ${q} queued` : ''}</span>
+                        <li key={g.id}>
+                          <button type="button" className={'jp-asset-item' + (on ? ' on' : '')} aria-current={on ? 'true' : undefined} onClick={() => pickJp(g.packs[0].jp)}>
+                            <span className="mono">{g.label}</span>
+                            <span className="muted">
+                              {status}
+                              {q ? ` · ${q} queued` : ''}
+                            </span>
                           </button>
                         </li>
                       )
@@ -1278,7 +1397,7 @@ function JointPackCamera({
                     if (newJp.trim()) pickJp(newJp.trim())
                   }}
                 >
-                  <input className="input mono" style={{ flex: 1, minWidth: 0 }} value={newJp} placeholder="New Joint Pack #" aria-label="New Joint Pack #" onChange={(e) => setNewJp(e.target.value)} />
+                  <input className="input mono" style={{ flex: 1, minWidth: 0 }} value={newJp} placeholder="New pack, e.g. R04-MDA-20" aria-label="New Joint Pack # (upper and lower)" onChange={(e) => setNewJp(e.target.value)} />
                   <button type="submit" className="btn btn-outline" disabled={!newJp.trim()}>
                     Use
                   </button>
