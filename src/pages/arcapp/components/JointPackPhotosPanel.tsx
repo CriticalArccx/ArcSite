@@ -124,8 +124,18 @@ function sideUrls(row: Pick<JointPackRow, 'topUrl' | 'sideUrl' | 'bottomUrl'>): 
 function doneCount(row: Pick<JointPackRow, 'topUrl' | 'sideUrl' | 'bottomUrl'>): number {
   return [row.topUrl, row.sideUrl, row.bottomUrl].filter(Boolean).length
 }
+/**
+ * ARC-699: pack number order everywhere packs are listed: by the number after JPU/JPL, so a pair
+ * sits together, with the upper (JPU) above the lower (JPL).
+ */
+function comparePackNumbers(a: string, b: string) {
+  const x = splitPack(a)
+  const y = splitPack(b)
+  const rank = (l: Level | null) => (l === 'Lower' ? 1 : 0)
+  return x.base.localeCompare(y.base, undefined, { numeric: true, sensitivity: 'base' }) || rank(x.level) - rank(y.level) || a.localeCompare(b, undefined, { numeric: true })
+}
 function byPackNumber(a: JointPackRow, b: JointPackRow) {
-  return a.jointPackNumber.localeCompare(b.jointPackNumber, undefined, { numeric: true })
+  return comparePackNumbers(a.jointPackNumber, b.jointPackNumber)
 }
 const packKey = (asset: string, jp: string) => `${asset}::${jp}`
 
@@ -469,7 +479,9 @@ export default function JointPackPhotosPanel() {
 }
 
 type GalleryPhoto = { side: JointPackSide; url: string }
-type GalleryGroup = { asset: string; jointPackNumber: string; photos: GalleryPhoto[] }
+type GalleryPack = { jointPackNumber: string; level: Level | null; photos: GalleryPhoto[] }
+/** ARC-699: one block per asset + joint pack; a pair holds its upper pack above its lower. */
+type GalleryGroup = { asset: string; id: string; label: string; packs: GalleryPack[] }
 
 /** Every saved photo across every asset/Joint Pack #, one group per asset+pack, filterable by
  * side and searchable. Only sides that actually have a saved photo show up. */
@@ -480,10 +492,20 @@ function JointPackGallery({ rows }: { rows: JointPackRow[] }) {
 
   const groups = useMemo(() => {
     const out: GalleryGroup[] = []
+    const byId = new Map<string, GalleryGroup>()
     for (const r of [...rows].sort((a, b) => a.asset.localeCompare(b.asset, undefined, { numeric: true }) || byPackNumber(a, b))) {
       const urls = sideUrls(r)
       const photos = SIDES.filter((side) => urls[side]).map((side) => ({ side, url: urls[side] }))
-      if (photos.length > 0) out.push({ asset: r.asset, jointPackNumber: r.jointPackNumber, photos })
+      if (photos.length === 0) continue
+      const g = groupFor(r.jointPackNumber, [r])
+      const id = `${r.asset}::${g.id}`
+      let group = byId.get(id)
+      if (!group) {
+        group = { asset: r.asset, id, label: g.label, packs: [] }
+        byId.set(id, group)
+        out.push(group)
+      }
+      group.packs.push({ jointPackNumber: r.jointPackNumber, level: splitPack(r.jointPackNumber).level, photos })
     }
     return out
   }, [rows])
@@ -492,12 +514,17 @@ function JointPackGallery({ rows }: { rows: JointPackRow[] }) {
   const filtered = useMemo(
     () =>
       groups
-        .map((g) => ({ ...g, photos: sideFilter.has(ALL) ? g.photos : g.photos.filter((p) => sideFilter.has(p.side)) }))
-        .filter((g) => g.photos.length > 0 && (!q || `${g.asset} ${g.jointPackNumber}`.toLowerCase().includes(q))),
+        .filter((g) => !q || `${g.asset} ${g.label} ${g.packs.map((p) => p.jointPackNumber).join(' ')}`.toLowerCase().includes(q))
+        .map((g) => ({
+          ...g,
+          packs: g.packs.map((p) => ({ ...p, photos: sideFilter.has(ALL) ? p.photos : p.photos.filter((ph) => sideFilter.has(ph.side)) })).filter((p) => p.photos.length > 0),
+        }))
+        .filter((g) => g.packs.length > 0),
     [groups, sideFilter, q],
   )
-  const totalPhotos = useMemo(() => groups.reduce((n, g) => n + g.photos.length, 0), [groups])
-  const filteredPhotos = filtered.reduce((n, g) => n + g.photos.length, 0)
+  const countPhotos = (list: GalleryGroup[]) => list.reduce((n, g) => n + g.packs.reduce((m, p) => m + p.photos.length, 0), 0)
+  const totalPhotos = useMemo(() => countPhotos(groups), [groups])
+  const filteredPhotos = countPhotos(filtered)
 
   return (
     <section className="stack" aria-label="Photo gallery">
@@ -524,15 +551,24 @@ function JointPackGallery({ rows }: { rows: JointPackRow[] }) {
       ) : (
         <>
           {filtered.slice(0, limit).map((g) => (
-            <div className="stack-s" key={packKey(g.asset, g.jointPackNumber)}>
+            <div className={'stack-s' + (g.packs.some((p) => p.level) ? ' jp-pair' : '')} key={g.id}>
               <span className="flabel">
-                <span className="mono">{g.asset}</span> · {g.jointPackNumber}
+                <span className="mono">{g.asset}</span> · {g.packs.some((p) => p.level) ? <span className="mono">{g.label}</span> : g.packs[0].jointPackNumber}
               </span>
-              <div className="as-grid4">
-                {g.photos.map((p) => (
-                  <PhotoSlot key={p.side} side={p.side} url={p.url} alt={`${g.asset} ${g.jointPackNumber} ${p.side}`} />
-                ))}
-              </div>
+              {g.packs.map((p) => (
+                <div className="stack-s" key={p.jointPackNumber}>
+                  {p.level && (
+                    <span className="muted">
+                      {p.level} · <span className="mono">{p.jointPackNumber}</span>
+                    </span>
+                  )}
+                  <div className="as-grid4">
+                    {p.photos.map((ph) => (
+                      <PhotoSlot key={ph.side} side={ph.side} url={ph.url} alt={`${g.asset} ${p.jointPackNumber} ${ph.side}`} />
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           ))}
           {filtered.length > limit && (
@@ -1080,7 +1116,13 @@ function JointPackCamera({
     })
   }, [queue])
 
-  const queuedPacks = Object.entries(queue).filter(([, sides]) => Object.keys(sides).length > 0)
+  const queuedPacks = Object.entries(queue)
+    .filter(([, sides]) => Object.keys(sides).length > 0)
+    .sort(([a], [b]) => {
+      const [aa, an] = a.split('::')
+      const [ba, bn] = b.split('::')
+      return aa.localeCompare(ba, undefined, { numeric: true }) || comparePackNumbers(an, bn)
+    })
   const queuedCount = queuedPacks.reduce((n, [, sides]) => n + Object.keys(sides).length, 0)
 
   /**
