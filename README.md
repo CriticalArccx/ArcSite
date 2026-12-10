@@ -1415,6 +1415,14 @@ wins. With no Other workflow, the drawer shows every enabled item, as before. Ot
 can't clash with it. Like any activity, only one workflow can hold it, and it can sit alongside
 specific activities in that workflow.
 
+
+**Workflows apply right away (ARC-704).** The activity drawer used to read workflows that were
+loaded once at sign-in, so a workflow saved in Settings (including the Other workflow) didn't take
+effect until a page reload, and activities kept showing every enabled item. Saving a workflow or a
+workflow item now fires `arcsite:workflows-changed`, and AppShell refetches both workflows and the
+item catalog when it hears that event, and again each time an activity is opened, so edits made by
+other people apply too. A matching workflow now shows exactly its own items. While workflows are
+still loading, the drawer shows "Loading workflow…" rather than the full item list.
 ## Setup
 
 ```bash

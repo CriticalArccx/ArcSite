@@ -3,7 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import { useCurrentUser } from '../../lib/useCurrentUser'
 import {
   useGetSchedule, useGetResultOptions, useSaveResult, useLogTamperSeals, useSubmitRtft,
-  useGetSettings, useSaveSetting, useSaveDefaultAssignee, useGetWorkflows, useGetWorkflowItems, useGetCxAlloyLinkBase, parseCxAlloyLinkBase,
+  useGetSettings, useSaveSetting, useSaveDefaultAssignee, useGetWorkflows, WORKFLOWS_CHANGED_EVENT, useGetWorkflowItems, useGetCxAlloyLinkBase, parseCxAlloyLinkBase,
   useGetTasks, useSaveTask, useSetTaskDone, useSetTaskStatus, useDeleteTask, useGetTeams, useSaveTeam, useDeleteTeam,
   queueGoogleTasksPush,
 } from '../../lib/api'
@@ -101,6 +101,27 @@ export default function AppShell() {
     void teamsFn.trigger()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!user])
+
+  // Workflows used to load once at sign-in, so edits in Settings (e.g. filling in the Other
+  // workflow) never reached the activity drawer until a reload (ARC-704). Refetch after any save,
+  // and each time an activity is opened so other people's edits apply too. trigger() keeps the
+  // current data while it reloads, so the drawer doesn't flicker.
+  useEffect(() => {
+    if (!user) return
+    const refresh = () => {
+      void workflowsFn.trigger()
+      void workflowItemsFn.trigger()
+    }
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(WORKFLOWS_CHANGED_EVENT, refresh)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!user])
+  useEffect(() => {
+    if (!user || selectedRowId == null) return
+    void workflowsFn.trigger()
+    void workflowItemsFn.trigger()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRowId])
 
   useEffect(() => {
     if (tasksFn.data) setTodos(tasksFn.data as Todo[])
@@ -538,6 +559,7 @@ export default function AppShell() {
           selectedDate={selectedDate}
           answer={currentAnswer}
           workflows={workflows}
+          workflowsReady={workflowsFn.data !== undefined}
           workflowItems={workflowItems}
           onAnswerChange={handleAnswerChange}
           onClose={() => setSelectedRowId(null)}
