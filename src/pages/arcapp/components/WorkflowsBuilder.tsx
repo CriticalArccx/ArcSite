@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import type { CSSProperties } from 'react'
 import { useGetActivityOptions, useGetWorkflowItems, useGetWorkflows, useSaveWorkflows } from '../../../lib/api'
 import { getWorkflowNames, saveWorkflowName } from '../../../lib/workflowNames'
-import { itemLabels, type WorkflowItem } from '../workflowItems'
+import { OTHER_ACTIVITY, OTHER_ACTIVITY_LABEL, activityLabel, itemLabels, type WorkflowItem } from '../workflowItems'
 import { Card, EmptyState, Field, Icon, Modal, Notice } from '../../../arclab/ui'
 import WorkflowItemsManager from './WorkflowItemsManager'
 
@@ -89,6 +89,8 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
     const q = activitySearch.trim().toLowerCase()
     return activities.filter((a) => !claimedByOthers.has(a.toLowerCase()) && (!q || a.toLowerCase().includes(q)))
   }, [activities, claimedByOthers, activitySearch])
+  /** ARC-703: the workflow (other than this one) that already holds "Other", if any. */
+  const otherOwner = workflows.find((w) => w.id !== editingId && w.activities.includes(OTHER_ACTIVITY)) ?? null
 
   function openNew() {
     setEditingId(null)
@@ -156,7 +158,7 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
     }
     const conflict = formActivities.find((a) => claimedByOthers.has(a.toLowerCase()))
     if (conflict) {
-      setFormError(`"${conflict}" already belongs to another workflow.`)
+      setFormError(`"${activityLabel(conflict)}" already belongs to another workflow.`)
       return
     }
 
@@ -193,7 +195,8 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
   }
 
   const deleting = workflows.find((w) => w.id === deleteId) ?? null
-  const titleOf = (w: Workflow) => names?.[w.id] || w.activities.join(', ')
+  const activitiesText = (w: Workflow) => w.activities.map(activityLabel).join(', ')
+  const titleOf = (w: Workflow) => names?.[w.id] || activitiesText(w)
 
   return (
     <div className="as-split-w">
@@ -202,7 +205,9 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
           <div className="between">
             <div className="stack-s" style={{ gap: 0 }}>
               <h2 className="h2">Workflows</h2>
-              <span className="muted">Link Activity types to the ordered on-site items shown when they’re logged.</span>
+              <span className="muted">
+                Link Activity types to the ordered on-site items shown when they’re logged. Add <b>{OTHER_ACTIVITY_LABEL}</b> to a workflow to use it for every activity without its own.
+              </span>
             </div>
             {canEdit && state === 'ready' && (
               <button type="button" className="btn btn-secondary" onClick={openNew}>
@@ -230,7 +235,8 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
                   <div className="between" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
                     <span className="stack-s" style={{ gap: 0, minWidth: 0 }}>
                       <b style={{ fontWeight: 600 }}>{titleOf(w)}</b>
-                      {names?.[w.id] ? <span className="muted">{w.activities.join(', ')}</span> : null}
+                      {names?.[w.id] ? <span className="muted">{activitiesText(w)}</span> : null}
+                      {w.activities.includes(OTHER_ACTIVITY) && <span className="muted">Other: every activity without its own workflow.</span>}
                     </span>
                     {canEdit && (
                       <span className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
@@ -321,10 +327,10 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
                 <div className="row" style={{ gap: 6 }}>
                   {formActivities.map((a) => (
                     <span key={a} className="chip" style={{ gap: 4, paddingRight: 4 }}>
-                      {a}
+                      {activityLabel(a)}
                       <button
                         type="button"
-                        aria-label={`Remove ${a}`}
+                        aria-label={`Remove ${activityLabel(a)}`}
                         onClick={() => toggleActivity(a, false)}
                         style={{ all: 'unset', cursor: 'pointer', display: 'inline-flex', width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}
                       >
@@ -334,6 +340,22 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
                   ))}
                 </div>
               )}
+              {/* ARC-703: the default for every activity without its own workflow. */}
+              <label style={{ ...CHECK_ROW, opacity: otherOwner ? 0.6 : 1, cursor: otherOwner ? 'not-allowed' : 'pointer' }}>
+                <input
+                  type="checkbox"
+                  style={BOX}
+                  disabled={Boolean(otherOwner)}
+                  checked={formActivities.includes(OTHER_ACTIVITY)}
+                  onChange={(e) => toggleActivity(OTHER_ACTIVITY, e.target.checked)}
+                />
+                <span className="stack-s" style={{ gap: 0 }}>
+                  <b style={{ fontWeight: 600 }}>{OTHER_ACTIVITY_LABEL}</b>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    {otherOwner ? `Already used by “${titleOf(otherOwner)}”.` : 'Every activity that doesn’t have its own workflow, like a default.'}
+                  </span>
+                </span>
+              </label>
               <input className="input" type="search" placeholder="Search activities…" aria-label="Search activities" value={activitySearch} onChange={(e) => setActivitySearch(e.target.value)} />
               <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--neutrals-lightmode-light-mode-Border)', borderRadius: 6, padding: '4px 12px' }}>
                 {availableActivities.length === 0 ? (
@@ -448,7 +470,12 @@ export default function WorkflowsBuilder({ canEdit, canEditItems }: Props) {
         >
           <div className="stack-s">
             <p style={{ margin: 0 }}>
-              <b>{titleOf(deleting)}</b> will be removed. Its activities go back to showing every enabled item.
+              <b>{titleOf(deleting)}</b> will be removed.{' '}
+              {deleting.activities.includes(OTHER_ACTIVITY)
+                ? 'Activities without their own workflow go back to showing every enabled item.'
+                : workflows.some((w) => w.id !== deleting.id && w.activities.includes(OTHER_ACTIVITY))
+                  ? 'Its activities move to the Other workflow.'
+                  : 'Its activities go back to showing every enabled item.'}
             </p>
             {deleteError && <Notice warn>{deleteError}</Notice>}
           </div>
