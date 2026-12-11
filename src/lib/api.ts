@@ -23,6 +23,18 @@ import { supabase } from './supabaseClient'
 import { CURRENT_PROJECT, hasCapability, isProjectKey } from './project'
 import type { ProjectKey } from './project'
 import { FALLBACK_WORKFLOW_ITEMS, type WorkflowItem } from '../pages/arcapp/workflowItems'
+import { cachedLoad, isNetworkError, isOffline } from './offline'
+import {
+  OUTBOX_UPLOADED_EVENT,
+  addToOutbox,
+  claimOutboxItem,
+  listOutbox,
+  noteOutboxError,
+  outboxPhotos,
+  releaseOutboxItem,
+  removeFromOutbox,
+  setOutboxSyncing,
+} from './jointPackOutbox'
 import type { Team, TeamMember, Todo, TaskTag, TaskStatus, Milestone } from '../pages/arcapp/types'
 
 // The active LaunchPad project (site) — see src/lib/project.ts. Every table-name template below
@@ -832,9 +844,14 @@ export type JointPackData = {
   /** The full "Joint Pack Assets" list from the sheet's Settings tab — assets that need tracking,
    * whether or not they have any Joint Pack # rows yet. */
   knownAssets: string[]
+  /** ARC-716: set when offline and this is the copy kept on the device, saved at this time (ms). */
+  cachedAt?: number | null
 }
 function getJointPackData(): Promise<JointPackData> {
-  return shareRequest('jointpack-data', 15_000, loadJointPackData)
+  return shareRequest('jointpack-data', 15_000, async () => {
+    const { value, cachedAt } = await cachedLoad(`jointpack-data:${CURRENT_PROJECT}`, loadJointPackData)
+    return { ...value, cachedAt }
+  })
 }
 async function loadJointPackData(): Promise<JointPackData> {
   const json = await fetchJointPackScript('getJointPackData')
@@ -862,6 +879,8 @@ export type JointPackLogResult = {
   asUser: boolean
   /** anything worth telling the person, e.g. an earlier photo that couldn't be removed */
   notes: string[]
+  /** ARC-716: no connection, so the photos are kept on this device and upload when it's back. */
+  queued?: boolean
 }
 export type LogJointPackPhotosParams = {
   building: string
@@ -870,11 +889,100 @@ export type LogJointPackPhotosParams = {
   /** dataUrl = a `data:image/jpeg;base64,...` string (see compressImageFile in utils.ts). */
   photos: Array<{ side: JointPackSide; dataUrl: string }>
 }
+/**
+ * ARC-716: every save goes into the on-device outbox first (jointPackOutbox.ts) and leaves it only
+ * once Drive and the sheet have the photos. With no connection the save still succeeds: it comes
+ * back `queued` and syncJointPackOutbox uploads it when the connection returns. A real error from
+ * the server is thrown as before, and the entry is dropped so it isn't retried behind the
+ * person's back (the screen keeps the photos queued so they can try again).
+ */
 async function logJointPackPhotos(params: LogJointPackPhotosParams): Promise<JointPackLogResult> {
+  const item = await addToOutbox({ project: CURRENT_PROJECT, ...params }).catch(() => null)
+
   try {
-    return await sendJointPackPhotos(params)
+    if (item && isOffline()) return { results: [], asUser: false, notes: [], queued: true }
+    const r = await sendJointPackPhotos(params)
+    if (item) await removeFromOutbox(item.id).catch(() => {})
+    return r
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (item && isNetworkError(err)) {
+      await noteOutboxError(item.id, message, true).catch(() => {})
+      return { results: [], asUser: false, notes: [], queued: true }
+    }
+    if (item) await removeFromOutbox(item.id).catch(() => {})
+    throw err
   } finally {
+    if (item) releaseOutboxItem(item.id)
     invalidateRequests('jointpack-data')
+  }
+}
+
+let outboxSync: Promise<number> | null = null
+/**
+ * Uploads what's waiting in the outbox for the open project, oldest first. Stops at the first
+ * network failure (still offline); other failures are noted on the entry and retried later with
+ * backoff, unless `force` (the "Upload now" button). Resolves to how many entries were uploaded.
+ */
+export function syncJointPackOutbox(force = false): Promise<number> {
+  if (outboxSync) return outboxSync
+  const run = async (): Promise<number> => {
+    if (isOffline()) return 0
+    const now = Date.now()
+    const waiting = (await listOutbox().catch(() => [])).filter((i) => i.project === CURRENT_PROJECT && (force || i.nextTryAt <= now))
+    if (!waiting.length) return 0
+    setOutboxSyncing(true)
+    let uploaded = 0
+    try {
+      for (const it of waiting) {
+        if (!claimOutboxItem(it.id)) continue
+        try {
+          const photos = await outboxPhotos(it.id)
+          if (photos?.length) await sendJointPackPhotos({ building: it.building, asset: it.asset, jointPackNumber: it.jointPackNumber, photos })
+          await removeFromOutbox(it.id)
+          uploaded++
+        } catch (err) {
+          const network = isNetworkError(err)
+          await noteOutboxError(it.id, err instanceof Error ? err.message : String(err), network).catch(() => {})
+          if (network) break
+        } finally {
+          releaseOutboxItem(it.id)
+        }
+      }
+    } finally {
+      setOutboxSyncing(false)
+      if (uploaded) {
+        invalidateRequests('jointpack-data')
+        window.dispatchEvent(new CustomEvent(OUTBOX_UPLOADED_EVENT, { detail: { uploaded } }))
+      }
+    }
+    return uploaded
+  }
+  // One tab at a time, where the browser supports it, so two open tabs don't both upload.
+  // (request resolves to the callback's resolved value; TS's lib types it as the raw return.)
+  const p: Promise<number> =
+    'locks' in navigator && navigator.locks
+      ? (navigator.locks.request('arcsite-jp-outbox', { ifAvailable: true }, (lock) => (lock ? run() : Promise.resolve(0))) as unknown as Promise<number>)
+      : run()
+  const tracked = p.finally(() => {
+    outboxSync = null
+  })
+  outboxSync = tracked
+  return tracked
+}
+
+/** Uploads waiting photos now and whenever the connection or the tab comes back. Returns a stop function. */
+export function startJointPackSync(): () => void {
+  const kick = () => void syncJointPackOutbox().catch(() => {})
+  const onVisible = () => document.visibilityState === 'visible' && kick()
+  window.addEventListener('online', kick)
+  document.addEventListener('visibilitychange', onVisible)
+  const timer = window.setInterval(kick, 60_000)
+  kick()
+  return () => {
+    window.removeEventListener('online', kick)
+    document.removeEventListener('visibilitychange', onVisible)
+    window.clearInterval(timer)
   }
 }
 async function postJointPackScript(body: Record<string, unknown>): Promise<{ results: Array<{ side: string; url: string }> }> {
@@ -1435,7 +1543,11 @@ function parseDefaultAssignee(map: Map<string, string>, prefix: string): Default
 function getSettings(): Promise<AppSettings> {
   return shareRequest('settings', 60_000, loadSettings)
 }
+// ARC-716: offline, the last settings loaded on this device (the joint pack folder, script URL…).
 async function loadSettings(): Promise<AppSettings> {
+  return (await cachedLoad(`settings:${CURRENT_PROJECT}`, loadSettingsLive)).value
+}
+async function loadSettingsLive(): Promise<AppSettings> {
   const res = await supabase.from('arcapp_settings').select('setting_key, setting_value').eq('project_key', CURRENT_PROJECT)
   const rows = unwrap(res) as Array<{ setting_key: string; setting_value: string | null }>
   const map = new Map(rows.map((r) => [r.setting_key, r.setting_value ?? '']))

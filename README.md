@@ -1671,3 +1671,27 @@ Until a file is run, its feature shows a notice instead of failing.
 ### One-off settings
 
 On each project, an admin pastes the NETA Google Sheet link into NETA Tracker → Module settings → "Google Sheet link". "Open sheet" uses that link.
+
+## Offline Joint Pack Photos (ARC-716)
+
+Crews can take and save joint pack photos with no signal. The photos upload on their own when the
+connection comes back.
+
+- **Outbox on the device.** Every save is written to IndexedDB first (`src/lib/jointPackOutbox.ts`)
+  and removed only once Drive and the sheet have it. If the network fails, it stays queued and the
+  save reports "saved on this device". A real error from the server is shown as before, and the
+  entry is dropped.
+- **Sync.** `syncJointPackOutbox` / `startJointPackSync` in `api.ts` run at sign-in, on reconnect,
+  when the tab is shown again, and every minute. Entries upload oldest first, in one tab at a time
+  (Web Locks), and only while the project they were taken in is open. Failures that aren't the
+  network retry with backoff (1 min doubling to 30 min). "Upload now" retries straight away.
+- **What you see.** Waiting photos show on their pack as amber "waiting to upload" thumbnails, and
+  the camera moves past those sides. The joint pack page has a notice, and every page shows a pill
+  at the bottom left while offline or while photos are waiting.
+- **Opening offline.** Settings, the joint pack list and the sign-in authorization check keep their
+  last good answer in localStorage (`src/lib/offline.ts`). If supabase-js can't refresh an expired
+  token offline, the stored session keeps the person signed in. `public/sw.js` (production only)
+  keeps the app's own files: pages are network-first with a 6 s fallback, and `/assets` is
+  cache-first. Supabase and Google requests are never intercepted.
+- **To be ready offline,** open ArcSite and the Joint Pack page once with a connection on that
+  device, so the app, settings and pack list are saved there.

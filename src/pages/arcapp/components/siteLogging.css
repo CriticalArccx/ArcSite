@@ -89,6 +89,7 @@
 .sl-photo img{width:100%;height:100%;object-fit:cover;display:block}
 .sl-photo .sl-photo-cap{position:absolute;left:6px;bottom:6px;padding:0 6px;border-radius:4px;background:rgba(20,23,24,.72);color:#fff;font:600 11px/1.6 'Roboto',sans-serif}
 .sl-photo.queued{box-shadow:inset 0 0 0 2px #4ebd4f}
+.sl-photo.waiting{box-shadow:inset 0 0 0 2px #d99a1e} /* ARC-716: saved on this device, not yet in Drive */
 .sl-photo-x{position:absolute;top:4px;right:4px;width:32px;height:32px;border-radius:9999px;border:0;background:rgba(20,23,24,.72);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 
 /* Scrollable asset directory (Joint Packs list view, Asset Attributes). */

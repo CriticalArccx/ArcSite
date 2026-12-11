@@ -5,7 +5,7 @@ import {
   useGetSchedule, useGetResultOptions, useSaveResult, useLogTamperSeals, useSubmitRtft,
   useGetSettings, useSaveSetting, useSaveDefaultAssignee, useGetWorkflows, WORKFLOWS_CHANGED_EVENT, useGetWorkflowItems, useGetCxAlloyLinkBase, parseCxAlloyLinkBase,
   useGetTasks, useSaveTask, useSetTaskDone, useSetTaskStatus, useDeleteTask, useGetTeams, useSaveTeam, useDeleteTeam,
-  queueGoogleTasksPush,
+  queueGoogleTasksPush, startJointPackSync,
 } from '../../lib/api'
 import type { TaskInput, DefaultAssignee, MilestoneStatusStyles } from '../../lib/api'
 import { DEFAULT_MILESTONE_STATUS_STYLES } from '../../lib/api'
@@ -16,6 +16,7 @@ import { localIsoDate, addDaysIso } from './utils'
 import Topbar from './components/Topbar'
 import Sidebar from './components/Sidebar'
 import HelpWidget from '../../arclab/HelpWidget'
+import OfflineStatus from './components/OfflineStatus'
 import { moduleForPath } from '../../arclab/modules'
 import { useTheme, themeClass } from '../../arclab/theme'
 import ActivityDrawer from './components/ActivityDrawer'
@@ -100,6 +101,13 @@ export default function AppShell() {
     void tasksFn.trigger()
     void teamsFn.trigger()
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!user])
+
+  // ARC-716: upload joint pack photos saved on this device while offline, now and whenever the
+  // connection comes back, from whichever page is open.
+  useEffect(() => {
+    if (!user) return
+    return startJointPackSync()
   }, [!!user])
 
   // Workflows used to load once at sign-in, so edits in Settings (e.g. filling in the Other
@@ -550,6 +558,7 @@ export default function AppShell() {
       </div>
 
       <HelpWidget module={moduleForPath(location.pathname)} isAdmin={isAdmin} />
+      <OfflineStatus />
 
       {selectedRow && (
         <ActivityDrawer
