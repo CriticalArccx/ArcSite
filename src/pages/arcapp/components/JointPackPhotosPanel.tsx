@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useOutletContext } from 'react-router-dom'
-import { useGetJointPackData, useLogJointPackPhotos } from '../../../lib/api'
+import { syncJointPackOutbox, useGetJointPackData, useLogJointPackPhotos } from '../../../lib/api'
+import { OUTBOX_UPLOADED_EVENT, useJointPackOutbox, type OutboxItem } from '../../../lib/jointPackOutbox'
 import type { JointPackRow, JointPackSide } from '../../../lib/api'
 import { CURRENT_PROJECT } from '../../../lib/project'
 import ModuleBand from '../../../arclab/ModuleBand'
@@ -118,6 +119,32 @@ const BOARD_COLS: GCol[] = [
 
 type Pending = Partial<Record<JointPackSide, string>>
 
+/**
+ * ARC-716: photos saved on this device but not yet in Drive. They're laid over the sheet's rows as
+ * their small thumbnails (data: URLs), so a pack shows them as taken, "waiting to upload", and the
+ * camera moves past those sides. A pack started offline gets a row of its own until it uploads.
+ */
+const WAITING_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAAAAACw='
+const isWaiting = (url: string) => url.startsWith('data:')
+function withOutbox(rows: JointPackRow[], items: OutboxItem[]): JointPackRow[] {
+  if (!items.length) return rows
+  const out = rows.map((r) => ({ ...r }))
+  for (const it of items) {
+    let r = out.find((x) => x.asset === it.asset && x.jointPackNumber === it.jointPackNumber)
+    if (!r) {
+      r = { row: 0, building: it.building, asset: it.asset, jointPackNumber: it.jointPackNumber, topUrl: '', sideUrl: '', bottomUrl: '' }
+      out.push(r)
+    }
+    for (const side of it.sides) {
+      const thumb = it.thumbs[side] || WAITING_PLACEHOLDER
+      if (side === 'Top') r.topUrl = thumb
+      else if (side === 'Side') r.sideUrl = thumb
+      else r.bottomUrl = thumb
+    }
+  }
+  return out
+}
+
 function sideUrls(row: Pick<JointPackRow, 'topUrl' | 'sideUrl' | 'bottomUrl'>): Record<JointPackSide, string> {
   return { Top: row.topUrl, Side: row.sideUrl, Bottom: row.bottomUrl }
 }
@@ -224,6 +251,14 @@ function PhotoSlot({
       </div>
     )
   }
+  if (url && isWaiting(url)) {
+    return (
+      <div className="sl-photo waiting" title="Saved on this device. It uploads to Drive when there’s a connection.">
+        {url !== WAITING_PLACEHOLDER && <img src={url} alt={`${alt} (waiting to upload)`} />}
+        <span className="sl-photo-cap">{side} · waiting to upload</span>
+      </div>
+    )
+  }
   if (url) {
     return (
       <a className="sl-photo" href={url} target="_blank" rel="noopener noreferrer" title={`Open the ${side} photo in Drive`}>
@@ -246,8 +281,22 @@ export default function JointPackPhotosPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // ARC-716: reload once photos waiting on this device have uploaded, or the connection is back.
+  useEffect(() => {
+    const on = () => void reload()
+    window.addEventListener(OUTBOX_UPLOADED_EVENT, on)
+    window.addEventListener('online', on)
+    return () => {
+      window.removeEventListener(OUTBOX_UPLOADED_EVENT, on)
+      window.removeEventListener('online', on)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const data = fn.data
-  const rows = useMemo(() => data?.rows ?? [], [data])
+  const outbox = useJointPackOutbox()
+  const waiting = useMemo(() => outbox.items.filter((i) => i.project === CURRENT_PROJECT), [outbox.items])
+  const rows = useMemo(() => withOutbox(data?.rows ?? [], waiting), [data, waiting])
   const state = fn.error ? 'error' : !fn.data ? 'loading' : 'ready'
   const hasFolder = folder.trim().length > 0
 
@@ -333,6 +382,8 @@ export default function JointPackPhotosPanel() {
           </>
         }
       />
+
+      <OutboxNotice cachedAt={data?.cachedAt ?? null} />
 
       <div className="between">
         <Seg label="View" options={VIEWS} value={view} onChange={setView} />
@@ -475,6 +526,43 @@ export default function JointPackPhotosPanel() {
         </ModuleSettingsSection>
       </div>
     </>
+  )
+}
+
+/** ARC-716: what's offline or waiting to upload, on the joint pack page. */
+function OutboxNotice({ cachedAt }: { cachedAt: number | null }) {
+  const { items, syncing: bgSync, uploading, online } = useJointPackOutbox()
+  const syncing = bgSync || uploading > 0
+  const mine = items.filter((i) => i.project === CURRENT_PROJECT)
+  const photos = mine.reduce((n, i) => n + i.sides.length, 0)
+  const elsewhere = items.filter((i) => i.project !== CURRENT_PROJECT).reduce((n, i) => n + i.sides.length, 0)
+  const failing = mine.filter((i) => i.attempts > 0 && i.lastError)
+  if (online && !cachedAt && !photos && !elsewhere) return null
+  const plural = (n: number) => `${n} photo${n === 1 ? '' : 's'}`
+  const time = cachedAt ? new Date(cachedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
+  return (
+    <Notice warn={failing.length > 0}>
+      <span className="stack-s" style={{ gap: 4 }}>
+        {!online && <span>You&apos;re offline. Photos you save stay on this device and upload to Drive automatically when you&apos;re back online.</span>}
+        {cachedAt && <span>Showing the joint pack list saved on this device on {time}.</span>}
+        {photos > 0 && (
+          <span>
+            {plural(photos)} waiting to upload{syncing ? ': uploading now…' : '.'}{' '}
+            {online && !syncing && (
+              <button type="button" className="mini-btn" onClick={() => void syncJointPackOutbox(true)}>
+                Upload now
+              </button>
+            )}
+          </span>
+        )}
+        {failing.map((i) => (
+          <span key={i.id}>
+            Couldn&apos;t upload <span className="mono">{i.asset}</span> <span className="mono">{i.jointPackNumber}</span>: {i.lastError} It&apos;ll try again.
+          </span>
+        ))}
+        {elsewhere > 0 && <span>{plural(elsewhere)} from another project will upload when you switch back to it.</span>}
+      </span>
+    </Notice>
   )
 }
 
@@ -690,6 +778,7 @@ function JointPackRowItem({
   const logFn = useLogJointPackPhotos()
   const [pending, setPending] = useState<Pending>({})
   const [error, setError] = useState('')
+  const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   /** ARC-652: what the quality check found in each queued photo. */
   const [warnings, setWarnings] = useState<Partial<Record<JointPackSide, { label: string; problems: string[] }>>>({})
@@ -734,13 +823,15 @@ function JointPackRowItem({
     }
     setSaving(true)
     setError('')
+    setNote('')
     try {
       const photos = entries.map(([side, dataUrl]) => ({ side, dataUrl }))
       const r = await logFn.trigger({ building, asset, jointPackNumber: row.jointPackNumber, photos }).result
       setPending({})
       setWarnings({})
       // Saved; anything else worth knowing (e.g. an earlier photo that couldn't be removed).
-      if (r.notes.length) setError(r.notes.join(' '))
+      if (r.queued) setNote('No connection: saved on this device. It uploads to Drive automatically when you’re back online.')
+      else if (r.notes.length) setError(r.notes.join(' '))
       onLogged()
     } catch (err) {
       setError('Failed to save: ' + (err instanceof Error ? err.message : String(err)))
@@ -761,10 +852,10 @@ function JointPackRowItem({
         <span className="row" style={{ gap: 12 }}>
           {SIDES.map((side) => (
             <span className="row" style={{ gap: 4 }} key={side}>
-              <span className={'side-dot ' + (urls[side] ? 'on' : 'off')} aria-hidden="true" />
+              <span className={'side-dot ' + (urls[side] ? (isWaiting(urls[side]) ? 'wait' : 'on') : 'off')} aria-hidden="true" />
               <span className="muted">
                 {side}
-                <span className="dd-sr">{urls[side] ? ' photographed' : ' not taken'}</span>
+                <span className="dd-sr">{urls[side] ? (isWaiting(urls[side]) ? ' waiting to upload' : ' photographed') : ' not taken'}</span>
               </span>
             </span>
           ))}
@@ -816,6 +907,11 @@ function JointPackRowItem({
             </button>
           </div>
         </div>
+      )}
+      {note && (
+        <span className="muted" role="status">
+          {note}
+        </span>
       )}
       {error && (
         <span className="muted" role="alert" style={{ color: '#d64545' }}>
@@ -1138,6 +1234,7 @@ function JointPackCamera({
       setSavingCount((n) => n + 1)
       setError('')
       let saved = 0
+      let kept = 0
       let asUser = 0
       const assetsSaved = new Set<string>()
       const notes = new Set<string>()
@@ -1147,7 +1244,8 @@ function JointPackCamera({
         const photos = (Object.entries(sides) as Array<[JointPackSide, string]>).map(([s, dataUrl]) => ({ side: s, dataUrl }))
         try {
           const r = await logFn.trigger({ building: buildingFor(a), asset: a, jointPackNumber: n, photos }).result
-          saved += photos.length
+          if (r.queued) kept += photos.length
+          else saved += photos.length
           assetsSaved.add(a)
           if (r.asUser) asUser += photos.length
           r.notes.forEach((x) => notes.add(x))
@@ -1164,10 +1262,16 @@ function JointPackCamera({
         }
       }
       setSavingCount((n) => n - 1)
-      if (saved) {
+      if (saved || kept) {
         const how = asUser === saved ? ' under your Google account' : ''
         const where = Array.from(assetsSaved).join(', ')
-        setSavedMsg(`Saved ${saved} photo${saved === 1 ? '' : 's'} for ${where} to Drive${how}.${notes.size ? ' ' + Array.from(notes).join(' ') : ''}`)
+        const plural = (n: number) => `${n} photo${n === 1 ? '' : 's'}`
+        const parts: string[] = []
+        if (saved) parts.push(`Saved ${plural(saved)} for ${where} to Drive${how}.`)
+        // ARC-716: no connection; kept on this device and uploaded when it's back.
+        if (kept) parts.push(`No connection: ${plural(kept)}${saved ? '' : ` for ${where}`} saved on this device. They upload automatically when you’re back online.`)
+        if (notes.size) parts.push(Array.from(notes).join(' '))
+        setSavedMsg(parts.join(' '))
         onLogged()
       }
       if (failures.length) setError('Some photos weren’t saved (they’re still queued): ' + failures.join('; '))

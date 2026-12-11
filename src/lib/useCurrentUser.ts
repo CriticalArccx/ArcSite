@@ -4,6 +4,7 @@ import { supabase } from './supabaseClient'
 import type { UserRole } from './api'
 import { CURRENT_PROJECT, PROJECTS, isProjectKey, setCurrentProject } from './project'
 import type { ProjectKey } from './project'
+import { isNetworkError, readCache, writeCache } from './offline'
 
 /**
  * Google sign-in options. ARC-644: Google Drive isn't asked for at sign-in for now, and no Google
@@ -61,6 +62,28 @@ function toRawUser(u: SupabaseUser | null): { id: string; email: string; firstNa
     lastName: typeof meta['last_name'] === 'string' ? (meta['last_name'] as string) : '',
     googleName,
   }
+}
+
+/**
+ * ARC-716: the signed-in user from the session supabase-js keeps in localStorage. Offline, once
+ * the access token has expired, supabase-js can't refresh it and reports no session, but it keeps
+ * the stored one (it only deletes it on sign-out or when the server rejects it). While that stored
+ * session is there the person hasn't been signed out, so the app stays open; the token refreshes
+ * on its own when the connection is back.
+ */
+function storedSessionUser(): SupabaseUser | null {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i) ?? ''
+      if (!/^sb-.+-auth-token$/.test(key)) continue
+      const parsed = JSON.parse(localStorage.getItem(key) ?? 'null') as { user?: SupabaseUser; currentSession?: { user?: SupabaseUser } } | null
+      const u = parsed?.user ?? parsed?.currentSession?.user ?? null
+      if (u?.email) return u
+    }
+  } catch {
+    // Unreadable storage: treat as signed out.
+  }
+  return null
 }
 
 /**
@@ -134,7 +157,7 @@ export function useCurrentUser(): {
     let cancelled = false
 
     async function applySession(rawUser: SupabaseUser | null) {
-      const base = toRawUser(rawUser)
+      const base = toRawUser(rawUser ?? storedSessionUser())
       if (!base) {
         if (!cancelled) setUser(null)
         if (!cancelled) setProjectChoice(null)
@@ -152,15 +175,25 @@ export function useCurrentUser(): {
           .limit(1)
           .maybeSingle()
         if (cancelled) return
-        if (res.error) throw new Error(res.error.message)
-        if (!res.data) {
+        // ARC-716: offline, use the last answer this device got for this person.
+        type AuthRow = { name: string | null; role: string | null; allowed_projects: string[] | null }
+        const authKey = `auth-row:${email}`
+        let found = res.data as AuthRow | null
+        if (res.error) {
+          const kept = isNetworkError(new Error(res.error.message)) ? readCache<AuthRow>(authKey) : null
+          if (!kept) throw new Error(res.error.message)
+          found = kept.value
+        } else if (found) {
+          writeCache(authKey, found)
+        }
+        if (!found) {
           setAuthError(`${base.email} isn't authorized for ArcSite yet. Contact an administrator to be added.`)
           setUser(null)
           setLoading(false)
           await supabase.auth.signOut()
           return
         }
-        const row = res.data as { name: string | null; role: string | null; allowed_projects: string[] | null }
+        const row = found
         const rawAllowed = Array.isArray(row.allowed_projects) ? row.allowed_projects.filter(isProjectKey) : null
         // Empty array (every entry pruned, or an admin genuinely assigned zero projects) means
         // "authorized for ArcSite but not let into any site" — a real state, not a bug, so it gets

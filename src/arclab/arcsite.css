@@ -572,3 +572,9 @@ a.btn-outline{color:var(--neutrals-lightmode-light-mode-Textprimary)}.matte a.bt
 .matte .hw-guide{background:#1c1f21;border-color:#35342f;color:#f3f2ee}.matte .hw-guide:hover{background:#24272a}
 .matte .hw-empty{color:#b5afa2;border-color:#35342f}.matte .hw-frame{background:#141718;border-color:#35342f;color:#b5afa2}.matte .hw-frame strong{color:#f3f2ee}
 .matte .hw-dock{border-left-color:#35342f}.matte .hw-back{color:#8cd48d}
+/* ARC-716: offline / waiting-to-upload pill, bottom left; under the joint pack camera (z 60). */
+.offline-pill{position:fixed;left:24px;bottom:24px;z-index:55;display:inline-flex;align-items:center;gap:8px;max-width:calc(100vw - 120px);padding:8px 12px;border-radius:9999px;background:var(--neutrals-lightmode-light-mode-Surface);border:1px solid var(--neutrals-lightmode-light-mode-Border);box-shadow:0 4px 16px rgba(0,0,0,.18);font:500 13px/1.3 'Roboto',sans-serif;color:var(--neutrals-lightmode-light-mode-Textprimary)}
+.offline-pill-dot{width:10px;height:10px;border-radius:9999px;background:#d99a1e;flex:none}
+.offline-pill.off .offline-pill-dot{background:#8a867c}
+@media (max-width:640px){.offline-pill{left:16px;bottom:84px}}
+.side-dot.wait{background:#d99a1e}
