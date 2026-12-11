@@ -3,6 +3,7 @@ import { CURRENT_PROJECT, PROJECTS, projectLabel, projectSiteName, setCurrentPro
 import type { ProjectKey } from '../../../lib/project'
 import { Icon } from '../../../arclab/ui'
 import type { Theme } from '../../../arclab/theme'
+import SyncButton from './SyncButton'
 
 type TopbarProps = {
   userName: string | null
@@ -128,7 +129,7 @@ function UserButton({ name, email, initials, role, onSignOut }: { name: string |
   )
 }
 
-/** The app header from the ArcLab redesign: brand, project button, CriticalArc mark, theme toggle, user. */
+/** The app header from the ArcLab redesign: brand, project button, Sync (offline photos), theme toggle, user. */
 export default function Topbar({ userName, userEmail, userInitials, userRole, allowedProjects, theme, onToggleTheme, onSignOut }: TopbarProps) {
   const dark = theme === 'dark'
   const themeLabel = dark ? 'Switch to light mode' : 'Switch to dark mode'
@@ -140,9 +141,7 @@ export default function Topbar({ userName, userEmail, userInitials, userRole, al
       </a>
       <ProjectButton allowedProjects={allowedProjects} />
       <div style={{ flexGrow: 1 }} />
-      <span className="ca-word hide-phone" role="img" aria-label="CriticalArc">
-        Critical<b>Arc</b>
-      </span>
+      <SyncButton />
       <button type="button" className="icon-btn theme-btn" aria-label={themeLabel} title={themeLabel} onClick={onToggleTheme}>
         <Icon name={dark ? 'sun' : 'moon'} />
       </button>

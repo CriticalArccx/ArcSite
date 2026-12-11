@@ -1695,3 +1695,9 @@ connection comes back.
   cache-first. Supabase and Google requests are never intercepted.
 - **To be ready offline,** open ArcSite and the Joint Pack page once with a connection on that
   device, so the app, settings and pack list are saved there.
+
+**Sync button (ARC-720).** The header's CriticalArc wordmark is now a Sync button
+(`SyncButton.tsx`). It uploads joint pack photos saved on the device right away, skipping the
+automatic retry's wait. Its label shows the state: **Sync (N)** with N photos waiting,
+**Syncing…**, **Offline (N)** (disabled), or **Synced**. The tooltip shows the last upload error,
+if there is one.
