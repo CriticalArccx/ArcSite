@@ -22,6 +22,8 @@ type Props = {
   selectedDate: string
   answer: ActivityAnswer
   workflows: Workflow[]
+  /** False until workflows have loaded once; the drawer then waits instead of showing every item. */
+  workflowsReady?: boolean
   /** Item catalog from arcapp_workflow_items — decides which keys are valid and their labels. */
   workflowItems?: WorkflowItem[]
   onAnswerChange: (rowId: string | number, answer: ActivityAnswer) => void
@@ -149,8 +151,12 @@ function ActivityBody(props: Props & { row: ScheduleRow }) {
 
   // The activity's own workflow, else the "Other" workflow (ARC-703).
   const wf = workflowForActivity(workflows, row.activity || '')
-  // No workflow at all ⇒ show every enabled item, in catalog order.
-  const orderedItems = (wf && wf.items.length ? wf.items.filter((k) => validItems.has(k)) : catalog.filter((i) => i.enabled).map((i) => i.key)).filter((k) => validItems.has(k))
+  // A matching workflow shows exactly its items; no workflow at all ⇒ every enabled item, in
+  // catalog order. Nothing until workflows have loaded, so the full list never flashes up (ARC-704).
+  const workflowsReady = props.workflowsReady ?? true
+  const orderedItems = !workflowsReady
+    ? []
+    : (wf ? wf.items : catalog.filter((i) => i.enabled).map((i) => i.key)).filter((k) => validItems.has(k))
 
   const DEFAULT_DESC: Record<string, string> = {
     late_time_personnel: 'Hours between the scheduled and actual start, and how many CA team members attended.',
@@ -322,7 +328,8 @@ function ActivityBody(props: Props & { row: ScheduleRow }) {
       </div>
 
       <h3 className="h3">Workflow</h3>
-      {orderedItems.length === 0 && <span className="muted">No workflow items are set up for this activity.</span>}
+      {!workflowsReady && <span className="muted">Loading workflow…</span>}
+      {workflowsReady && orderedItems.length === 0 && <span className="muted">No workflow items are set up for this activity.</span>}
       {orderedItems.map((key, i) => (
         <div key={key} className="wf-item">
           <div className="row" style={{ flexWrap: 'nowrap' }}>

@@ -2262,6 +2262,12 @@ export type { WorkflowItem }
  * Reads the item catalog. Falls back to the built-in list if the table is missing or empty so the
  * app still works before supabase/schema.sql has been applied.
  */
+/** Fired after any workflow or workflow-item change so open views (the activity drawer) refetch (ARC-704). */
+export const WORKFLOWS_CHANGED_EVENT = 'arcsite:workflows-changed'
+function notifyWorkflowsChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(WORKFLOWS_CHANGED_EVENT))
+}
+
 async function getWorkflowItems(): Promise<WorkflowItem[]> {
   const res = await supabase
     .from('arcapp_workflow_items')
@@ -2338,6 +2344,7 @@ async function saveWorkflowItem(params: {
     { onConflict: 'item_key' },
   )
   if (res.error) throw new Error(res.error.message)
+  notifyWorkflowsChanged()
   return { key }
 }
 export function useSaveWorkflowItem() {
@@ -2350,6 +2357,7 @@ async function deleteWorkflowItem(params: { key: string }): Promise<{ key: strin
   if (!key) throw new Error('An item key is required.')
   const res = await supabase.from('arcapp_workflow_items').delete().eq('item_key', key)
   if (res.error) throw new Error(res.error.message)
+  notifyWorkflowsChanged()
   return { key }
 }
 export function useDeleteWorkflowItem() {
@@ -2445,6 +2453,7 @@ async function saveWorkflows(params: { workflows: Workflow[] }): Promise<{ count
     if (upsertRes.error) throw new Error(upsertRes.error.message)
   }
 
+  notifyWorkflowsChanged()
   return { count: clean.length }
 }
 export function useSaveWorkflows() {
