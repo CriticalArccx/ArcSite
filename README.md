@@ -1701,3 +1701,28 @@ connection comes back.
 automatic retry's wait. Its label shows the state: **Sync (N)** with N photos waiting,
 **Syncing…**, **Offline (N)** (disabled), or **Synced**. The tooltip shows the last upload error,
 if there is one.
+
+## New project setup (ARC-756)
+
+Projects can now be added from inside ArcSite, with no code change or deploy. Only
+**cbaldwin@criticalarccx.com** can add them; the database enforces the same rule.
+
+- **One-time database setup:** run `supabase/projects-registry.sql` in the Supabase SQL editor.
+  It creates `arcapp_projects`, which anyone can read and only the owner's email can write. It
+  also lets the owner write a new project's `arcapp_settings` before anyone is assigned to it.
+  Until it's run, the app keeps working with the built-in projects only.
+- **Where projects come from:** STY4, SAN-NT1B and RSE1A stay built into `src/lib/project.ts`.
+  Projects added in ArcSite come from `arcapp_projects`, load at sign-in
+  (`src/lib/projectRegistry.ts`), and are cached on the device so the current project is known
+  at page load. Their capability flags (Checklists/Issues, Tamper Seals/RTFT) are stored on the
+  row.
+- **The form:** Projects → **New project** (`/projects/new`) collects the key (it's the LaunchPad
+  table prefix and can't change later), display name, site name, capabilities, modules and their
+  Apps Script URLs and Drive folder, the Equipment Tracker script, the CxAlloy link base, which
+  tabs are shown, and the Google Chat webhook.
+- **The setup card:** beside the form, it fills in as you type. It checks Supabase for what has to
+  exist outside ArcSite: the `launchpad_projects` row and its Apps Script URL,
+  `<KEY>dropdownoptions`, `<KEY>BackEndData`, `<KEY>Assets` / `<KEY>RTFT` (when Tamper Seals/RTFT
+  is on), and Equipment Tracker data.
+- **Editing later:** projects added in ArcSite are edited at `/projects/<KEY>/setup`, linked
+  from the Projects page. Statuses, thresholds and default assignees stay in Settings.

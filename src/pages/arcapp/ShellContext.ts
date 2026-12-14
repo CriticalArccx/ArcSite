@@ -140,4 +140,7 @@ export type ShellContext = {
   /** Projects the signed-in person may open (null = every project). Used by the in-app project
    * picker (Switch project, /projects). */
   allowedProjects: ProjectKey[] | null
+
+  /** The signed-in person's email (ARC-756: only the project creator sees Projects → New project). */
+  userEmail: string
 }

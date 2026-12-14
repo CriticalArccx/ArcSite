@@ -14,6 +14,7 @@ import EquipmentTrackerPage from './pages/arcapp/pages/EquipmentTrackerPage'
 import SettingsPage from './pages/arcapp/pages/SettingsPage'
 import PreArcPage from './pages/arcapp/pages/PreArcPage'
 import ProjectsPage from './pages/arcapp/pages/ProjectsPage'
+import ProjectSetupPage from './pages/arcapp/pages/ProjectSetupPage'
 import ChecklistReadyPanel from './pages/arcapp/components/ChecklistReadyPanel'
 import IssuesReviewPanel from './pages/arcapp/components/IssuesReviewPanel'
 import TamperSealLogPanel from './pages/arcapp/components/TamperSealLogPanel'
@@ -80,6 +81,8 @@ export default function App() {
         <Route path="equipmenttracker" element={<EquipmentTrackerPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="projects" element={<ProjectsPage />} />
+        <Route path="projects/new" element={<ProjectSetupPage />} />
+        <Route path="projects/:key/setup" element={<ProjectSetupPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

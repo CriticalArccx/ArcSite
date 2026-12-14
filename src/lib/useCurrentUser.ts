@@ -5,6 +5,7 @@ import type { UserRole } from './api'
 import { CURRENT_PROJECT, PROJECTS, isProjectKey, setCurrentProject } from './project'
 import type { ProjectKey } from './project'
 import { isNetworkError, readCache, writeCache } from './offline'
+import { loadProjectRegistry } from './projectRegistry'
 
 /**
  * Google sign-in options. ARC-644: Google Drive isn't asked for at sign-in for now, and no Google
@@ -168,12 +169,11 @@ export function useCurrentUser(): {
       checking.current = true
       try {
         const email = base.email.toLowerCase().trim()
-        const res = await supabase
-          .from('arcapp_authorized_users')
-          .select('name, role, allowed_projects')
-          .ilike('email', email)
-          .limit(1)
-          .maybeSingle()
+        // ARC-756: projects added in ArcSite load alongside, so allowed_projects can name them.
+        const [res] = await Promise.all([
+          supabase.from('arcapp_authorized_users').select('name, role, allowed_projects').ilike('email', email).limit(1).maybeSingle(),
+          loadProjectRegistry(),
+        ])
         if (cancelled) return
         // ARC-716: offline, use the last answer this device got for this person.
         type AuthRow = { name: string | null; role: string | null; allowed_projects: string[] | null }

@@ -1,7 +1,7 @@
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import type { ShellContext } from '../ShellContext'
-import { PROJECTS, CURRENT_PROJECT, setCurrentProject, type ProjectKey } from '../../../lib/project'
-import { PageBand } from '../../../arclab/ui'
+import { PROJECTS, CURRENT_PROJECT, canCreateProjects, setCurrentProject, type ProjectKey } from '../../../lib/project'
+import { Icon, PageBand } from '../../../arclab/ui'
 import ProjectCards from '../components/ProjectCards'
 
 /**
@@ -13,6 +13,9 @@ export default function ProjectsPage() {
   const ctx = useOutletContext<ShellContext>()
   const navigate = useNavigate()
   const options: ProjectKey[] = ctx.allowedProjects === null ? PROJECTS.map((p) => p.key) : ctx.allowedProjects
+  // ARC-756: only the project creator adds projects and sets up the ones added in ArcSite.
+  const creator = canCreateProjects(ctx.userEmail)
+  const added = PROJECTS.filter((p) => !p.builtIn)
 
   function choose(key: ProjectKey) {
     if (key === CURRENT_PROJECT) navigate('/')
@@ -26,11 +29,32 @@ export default function ProjectsPage() {
         over="Projects"
         title="Choose a project"
         desc="To-Dos, teams, submittals, settings and workflows are kept separately per project. Modules a project isn’t wired for are hidden."
+        actions={
+          creator ? (
+            <button type="button" className="btn btn-primary" onClick={() => navigate('/projects/new')}>
+              <Icon name="plus" size={16} />
+              New project
+            </button>
+          ) : undefined
+        }
       />
       {options.length === 0 ? (
         <p className="muted">You don’t have access to any project yet. Ask a project admin to add you.</p>
       ) : (
         <ProjectCards options={options} currentKey={CURRENT_PROJECT} currentLabel="Current" onChoose={choose} />
+      )}
+      {creator && added.length > 0 && (
+        <div className="stack-s">
+          <span className="flabel">Added in ArcSite</span>
+          <div className="row">
+            {added.map((p) => (
+              <button key={p.key} type="button" className="btn btn-outline" onClick={() => navigate(`/projects/${p.key}/setup`)}>
+                <Icon name="edit" size={16} />
+                {p.label} setup
+              </button>
+            ))}
+          </div>
+        </div>
       )}
     </>
   )
