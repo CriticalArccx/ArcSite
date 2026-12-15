@@ -508,8 +508,9 @@ export function useSaveItemAssignments() {
 // ArcSite — `getCxAlloyScriptUrl()` isn't actually CxAlloy-specific, it's just "the STY4 project's
 // shared Apps Script" (stored in launchpad_projects, shared with LaunchPad), and
 // getEquipmentAttributes/saveAttributes already exist there because LaunchPad's Asset Attributes
-// page already calls them — this just gives ArcSite its own window into the same data. QR/photo-OCR
-// scanning (LaunchPad has both) is intentionally not ported here — deferred to a follow-up.
+// page already calls them — this just gives ArcSite its own window into the same data. Photo OCR
+// (saveImageOnly + ocrImage, Google Vision inside the Apps Script) and QR scanning (ARC-760, read
+// on the device) both match LaunchPad.
 //
 // Gated by its own per-project Settings toggle, `assetAttributesEnabled` (added 2026-09-25) —
 // deliberately NOT tied to the `cxAlloyActions` capability Checklists/Issues use, since these

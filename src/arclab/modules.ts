@@ -238,7 +238,7 @@ export const MODULES: ModuleDef[] = [
     help: {
       name: 'Asset Attributes',
       desc: 'Nameplate and spec data per asset. It shares its sheet with LaunchPad, so both apps always show the same values.',
-      chips: ['Grouped fields', 'Missing values', 'Photo scan'],
+      chips: ['Grouped fields', 'Missing values', 'Photo scan', 'QR scan'],
       per: 'Asset',
       perChips: ['Nameplate', 'Delivery', 'General'],
     },
