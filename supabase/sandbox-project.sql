@@ -1,5 +1,5 @@
 -- ---------------------------------------------------------------------------
--- NOT YET APPLIED — the SANDBOX project (ARC-777).
+-- APPLIED 2026-12-16 — the SANDBOX project (ARC-777).
 --
 -- SANDBOX is an ordinary ArcSite project, built the same way as STY4: its own SANDBOX* tables,
 -- a launchpad_projects row, arcapp_* rows stamped project_key = 'SANDBOX', and access through
