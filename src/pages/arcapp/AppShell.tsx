@@ -487,6 +487,7 @@ export default function AppShell() {
     onSaveDefaultAssignee: saveDefaultAssignee,
     openItems,
     allowedProjects: user?.allowedProjects ?? null,
+    userEmail: user?.email ?? '',
   }
 
   // Hard gate: nothing else in this component renders until there's a real, authorized session.
