@@ -90,6 +90,7 @@ export function parseSealNumberParts(value: string): { prefix: string; num: stri
  * further.
  */
 export function driveThumbnailUrl(url: string): string {
+  if (url.startsWith('data:') || url.startsWith('blob:')) return url // sample / local photos
   const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/) ?? url.match(/[?&]id=([a-zA-Z0-9_-]+)/)
   const id = match?.[1]
   return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w1000` : url

@@ -1726,3 +1726,18 @@ Projects can now be added from inside ArcSite, with no code change or deploy. On
   is on), and Equipment Tracker data.
 - **Editing later:** projects added in ArcSite are edited at `/projects/<KEY>/setup`, linked
   from the Projects page. Statuses, thresholds and default assignees stay in Settings.
+
+## SANDBOX project (ARC-777)
+
+SANDBOX is an ordinary project, set up like STY4, that runs on sample data. Who can open it is managed in People, like any other project. Anyone with access to all projects sees it.
+
+- **Project:** an `arcapp_projects` row (key `SANDBOX`, both capabilities on) and a `launchpad_projects` row. LaunchPad only lists projects a person is a member of, so the row doesn't appear there.
+- **Tables:** `SANDBOXdropdownoptions`, `SANDBOXBackEndData`, `SANDBOXAssets`, `SANDBOXBreakRequests` and `SANDBOXRTFT`, with the same columns as STY4's. The `arcapp_*` rows use `project_key = 'SANDBOX'`. Access follows the usual rule (authorized user, allowed into SANDBOX).
+- **Backend:** the `sandbox-script` Edge Function stands in for a LaunchPad Apps Script. It answers the same actions with sample data kept in `arcapp_sandbox_store`; photos go to the public `sandbox-files` bucket. Asset Attributes OCR returns made-up values. To move SANDBOX onto a real Apps Script, change `launchpad_projects.google_script_url` and the Joint Pack / NETA / Equipment Tracker script URLs in its settings.
+- **Sample data:** Settings → Modules → **Reset sample data** (admins) rewrites it, with the schedule dated from today. Settings and Pre-Arc are kept.
+
+**Setup (once):**
+1. Run `supabase/projects-registry.sql` if it hasn't been run.
+2. Run `supabase/sandbox-project.sql` in the SQL editor.
+3. Deploy the function: `npx supabase functions deploy sandbox-script --no-verify-jwt`
+4. Open SANDBOX, then Settings → Modules → Reset sample data.
