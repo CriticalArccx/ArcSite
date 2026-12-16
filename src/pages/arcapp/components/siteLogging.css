@@ -102,6 +102,12 @@
 .sl-ocr-draft{position:absolute;border:2px dashed #4ebd4f;background:rgba(78,189,79,.12);pointer-events:none}
 .sl-ocr-label{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:2px;padding:0 0 0 6px;background:#4ebd4f;color:#141718;font:600 11px/22px 'Roboto',sans-serif;border-radius:0 0 4px 0;white-space:nowrap;pointer-events:auto}
 .sl-ocr-label button{all:unset;cursor:pointer;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center}
+/* QR scan (ARC-760). */
+.sl-qr-reader{width:100%;max-width:420px;min-height:240px;background:#000;border-radius:8px;overflow:hidden}
+.sl-qr-raw{font-size:12px;word-break:break-all;background:var(--neutrals-lightmode-light-mode-Page,#f3f2ee);border:1px solid var(--neutrals-lightmode-light-mode-Subtle,#e7e5df);border-radius:6px;padding:8px;max-height:72px;overflow:auto}
+.sl-qr-map{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.aa-group-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.aa-group-head .h3{margin-right:auto}
 
 /* Seal range preview rows. */
 .sl-excluded td{opacity:.5}
