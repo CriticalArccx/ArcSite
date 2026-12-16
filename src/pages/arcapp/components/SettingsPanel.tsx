@@ -7,6 +7,7 @@ import type { Theme } from '../../../arclab/theme'
 import { Card, Notice, Switch, Tabs } from '../../../arclab/ui'
 import WorkflowsBuilder from './WorkflowsBuilder'
 import AuthorizedUsersManager from './AuthorizedUsersManager'
+import SandboxDataCard from './SandboxDataCard'
 
 type TabId = 'users' | 'modules' | 'wf' | 'int'
 const TABS: Array<{ value: TabId; label: string }> = [
@@ -150,6 +151,7 @@ function ModulesTab({ ctx }: { ctx: ShellContext }) {
           </div>
         </div>
       </Card>
+      <SandboxDataCard isAdmin={ctx.isAdmin} />
     </div>
   )
 }
