@@ -131,7 +131,8 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['dropdownoptions', 'BackEndData', 'Assets', 'BreakRequests', 'RTFT'] LOOP
     IF to_regclass(format('public.%I', 'SANDBOX' || t)) IS NOT NULL THEN
-      EXECUTE format('DELETE FROM public.%I', 'SANDBOX' || t);
+      -- WHERE true: Supabase's safeupdate check refuses a DELETE without a WHERE clause.
+      EXECUTE format('DELETE FROM public.%I WHERE true', 'SANDBOX' || t);
     END IF;
   END LOOP;
   -- Children first: tasks can point at teams.
