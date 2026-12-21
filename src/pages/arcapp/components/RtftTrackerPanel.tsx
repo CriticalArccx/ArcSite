@@ -263,7 +263,7 @@ function RtftScreen() {
         </Card>
       )}
 
-      <div className="between">
+      <div className="between m-tools">
         <span className="muted">
           {state === 'ready' ? `${rows.length} inspection${rows.length === 1 ? '' : 's'} logged` : 'Loading inspections…'} · RTFT can also be logged{' '}
           <Link to="/schedule">from an activity</Link> in Activities.

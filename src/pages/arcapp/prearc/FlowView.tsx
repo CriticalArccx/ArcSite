@@ -17,7 +17,7 @@ export default function FlowView(props: PreArcProps) {
 
   return (
     <>
-      <div className="surface stack" style={{ padding: '16px 20px' }}>
+      <div className="surface stack m-tools" style={{ padding: '16px 20px' }}>
         <div className="between" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div className="row" style={{ flexWrap: 'wrap' }}>
             <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -61,7 +61,7 @@ export default function FlowView(props: PreArcProps) {
         </div>
       </div>
 
-      <div className="row">
+      <div className="row m-tools">
         <div className="seg" role="group" aria-label="Task view">
           {(
             [

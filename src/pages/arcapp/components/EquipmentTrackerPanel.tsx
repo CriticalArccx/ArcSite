@@ -5,7 +5,7 @@ import { useGetEquipmentTrackerData } from '../../../lib/api'
 import { loadPhaseEvents, syncPhaseEvents, type PhaseEvent, type PhaseEventsResult } from '../../../lib/equipmentPhaseEvents'
 import { CURRENT_PROJECT } from '../../../lib/project'
 import ModuleBand from '../../../arclab/ModuleBand'
-import { DataTable, EmptyState, Icon, Notice, Seg, StatusBadge, type Column } from '../../../arclab/ui'
+import { DataTable, EmptyState, Icon, isPhone, Notice, Seg, StatusBadge, type Column } from '../../../arclab/ui'
 import {
   buildAssetCards,
   combineOpenIssues,
@@ -44,7 +44,9 @@ function readStoredView(): ViewMode {
     const v = localStorage.getItem(VIEW_STORAGE_KEY)
     // Before the redesign the two views were 'cards' (the phase board) and 'grid'.
     if (v === 'grid') return 'matrix'
-    if (v === 'cards' || !v) return 'board'
+    // Phones open on List (two-line rows) until a view is picked, like LaunchPad (ARC-839).
+    if (!v) return isPhone() ? 'list' : 'board'
+    if (v === 'cards') return 'board'
     return VIEWS.some((o) => o.value === v) ? (v as ViewMode) : 'board'
   } catch {
     return 'board'
@@ -428,7 +430,7 @@ export default function EquipmentTrackerPanel() {
         }
       />
 
-      <div className="row">
+      <div className="row m-tools">
         <Seg options={VIEWS} value={view} onChange={changeView} label="View" />
         <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
           <label htmlFor="eq-q" className="dd-sr">
@@ -468,7 +470,7 @@ export default function EquipmentTrackerPanel() {
       </div>
 
       {(view === 'checklists' || view === 'matrix') && (
-        <div role="group" aria-label="Show column groups" className="row">
+        <div role="group" aria-label="Show column groups" className="row m-tools">
           <span className="lbl" style={{ marginRight: 4 }}>
             Show
           </span>

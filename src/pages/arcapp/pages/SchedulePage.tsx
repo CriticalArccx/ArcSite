@@ -85,7 +85,7 @@ export default function SchedulePage() {
 
       <div className="as-split">
         <div className="stack">
-          <div className="between">
+          <div className="between m-tools">
             <div className="row">
               <ViewSeg value={view} onChange={setView} />
               <input

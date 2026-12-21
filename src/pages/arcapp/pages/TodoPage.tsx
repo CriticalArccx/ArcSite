@@ -300,7 +300,7 @@ export default function TodoPage() {
         }
       />
 
-      <div className="between" style={{ alignItems: 'flex-start' }}>
+      <div className="between m-tools" style={{ alignItems: 'flex-start' }}>
         <div className="row">
           <Seg<Scope>
             label="Whose tasks"
@@ -316,7 +316,7 @@ export default function TodoPage() {
         <GoogleTasksConnect signedIn={Boolean(currentUserEmail)} onPulled={ctx.onReloadTasks} />
       </div>
 
-      {scope === 'mine' && !currentUserEmail && <Notice>Sign in to see the tasks assigned to you or a team you’re on.</Notice>}
+      {scope === 'mine' && !currentUserEmail && <Notice className="m-tools">Sign in to see the tasks assigned to you or a team you’re on.</Notice>}
       {actionMsg && <Notice warn>{actionMsg}</Notice>}
       {preArc.error && <Notice warn>Couldn’t load your Pre-Arc tasks ({preArc.error}).</Notice>}
 
@@ -408,7 +408,7 @@ export default function TodoPage() {
       {showTeams && <TeamsManager teams={teams} tasks={todos} onSave={ctx.onSaveTeam} onDelete={ctx.onDeleteTeam} onClose={() => setShowTeams(false)} />}
 
       {prompts.length > 0 && (
-        <div className="as-grid4">
+        <div className="as-grid4 m-tools">
           {prompts.map((entry) => (
             <MySummaryCard key={entry.itemType} entry={entry} onView={(itemType) => navigate(todoSummaryRoute(itemType))} />
           ))}
@@ -473,7 +473,7 @@ export default function TodoPage() {
         </div>
       ) : (
         <div className="tbl-wrap">
-          <table className="tbl">
+          <table className="tbl tbl--rows">
             <caption className="dd-sr">Tasks</caption>
             <thead>
               <tr>
@@ -493,7 +493,7 @@ export default function TodoPage() {
             <tbody>
               {BOARD_COLUMNS.flatMap((c) => visible.filter((t) => t.status === c.status)).map((t) => (
                 <tr key={t.key} className={t.status === 'done' ? 'ws-done' : undefined}>
-                  <td>
+                  <td data-ph="lead">
                     <input
                       type="checkbox"
                       className="chk"
@@ -504,7 +504,7 @@ export default function TodoPage() {
                       onChange={() => toggleDone(t)}
                     />
                   </td>
-                  <td className="ws-text">
+                  <td className="ws-text" data-ph="title">
                     <button type="button" className="ws-tbtn" onClick={() => openTask(t)}>
                       {t.text}
                     </button>
@@ -514,13 +514,13 @@ export default function TodoPage() {
                       </span>
                     )}
                   </td>
-                  <td>
+                  <td data-ph="end">
                     <span className={`prio ${t.tag}`}>{todoTagLabel(t.tag)}</span>
                   </td>
-                  <td>{t.sysTag && <span className="tag">{t.sysTag}</span>}</td>
-                  <td>{t.who || <span className="muted">Unassigned</span>}</td>
-                  <td className={t.late && t.status !== 'done' ? 'ws-due-late' : undefined}>{t.dueText}</td>
-                  <td>
+                  <td data-ph="line">{t.sysTag && <span className="tag">{t.sysTag}</span>}</td>
+                  <td data-ph="line">{t.who || <span className="muted">Unassigned</span>}</td>
+                  <td data-ph="line" className={t.late && t.status !== 'done' ? 'ws-due-late' : undefined}>{t.dueText}</td>
+                  <td data-ph="end">
                     {!t.pre && t.todo && (
                       <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
                         <button type="button" className="icon-btn" aria-label="Edit task" title="Edit" onClick={() => openEdit(t.todo!)}>

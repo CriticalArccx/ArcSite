@@ -6,8 +6,13 @@
  * Styling lives in ./bundle.css (al-* classes) and ./arcsite.css (screen classes). Every colour
  * comes from tokens, so each component follows the light/dark theme on `.as-root`.
  */
-import { Fragment, useState } from 'react'
-import type { CSSProperties, HTMLAttributes, ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import type { CSSProperties, HTMLAttributes, ReactNode, RefObject } from 'react'
+
+/** True on a phone-sized screen (the ≤640px layout in arcsite.css). */
+export function isPhone(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(max-width: 640px)').matches
+}
 
 /* ---------- StatusBadge ---------- */
 
@@ -132,6 +137,45 @@ export type Column<Row> = {
   /** Value used for sorting when `render` is set (defaults to row[key]). */
   sortValue?: (row: Row) => string | number | null | undefined
   statusLabels?: Partial<Record<Status, string>>
+  /**
+   * Where the cell goes when a phone shows each row as two short lines (ARC-839): `lead` and
+   * `title` start line 1, `end` sits at its right (a status), `line` goes on line 2, `hide` is
+   * left out. By default an id column leads, the first other column is the title, the first
+   * status column is the end, and the rest go on line 2.
+   */
+  phone?: PhoneRole
+  /** Show the column's label before the value on phones (on by default for number columns). */
+  phoneLabel?: boolean
+}
+
+export type PhoneRole = 'lead' | 'title' | 'end' | 'line' | 'hide'
+
+/** Each column's place in a phone row; see Column.phone. */
+function phoneRoles<Row>(columns: Column<Row>[]): PhoneRole[] {
+  let title = columns.some((c) => c.phone === 'title')
+  let end = columns.some((c) => c.phone === 'end')
+  let lead = columns.some((c) => c.phone === 'lead')
+  return columns.map((c, i) => {
+    if (c.phone) return c.phone
+    if (!title && !lead && i === 0 && c.type === 'id' && columns.length > 1) {
+      lead = true
+      return 'lead'
+    }
+    if (!title) {
+      title = true
+      return 'title'
+    }
+    if (!end && c.type === 'status') {
+      end = true
+      return 'end'
+    }
+    return 'line'
+  })
+}
+
+function phoneAttrs<Row>(c: Column<Row>, role: PhoneRole) {
+  const label = c.phoneLabel ?? (c.type === 'number' && role === 'line')
+  return { 'data-ph': role, 'data-ph-label': label && c.label ? c.label : undefined }
 }
 
 function cmp(a: unknown, b: unknown) {
@@ -171,6 +215,7 @@ export function DataTable<Row>({
   onRowClick,
   activeRowId,
   empty,
+  phoneRows = true,
 }: {
   columns: Column<Row>[]
   rows: Row[]
@@ -186,8 +231,11 @@ export function DataTable<Row>({
   onRowClick?: (row: Row) => void
   activeRowId?: string | number | null
   empty?: ReactNode
+  /** On phones, show each row as two short lines instead of a wide table (default on). */
+  phoneRows?: boolean
 }) {
   const idOf = getRowId ?? ((r: Row) => (r as unknown as { id: string | number }).id)
+  const roles = phoneRoles(columns)
   const [selU, setSelU] = useState<Array<string | number>>([])
   const sel = selected ?? selU
   const setSel = (n: Array<string | number>) => {
@@ -223,7 +271,7 @@ export function DataTable<Row>({
         </div>
       )}
       <div className="al-table-scroll">
-        <table className="al-table">
+        <table className={phoneRows ? 'al-table al-table--rows' : 'al-table'}>
           {caption && <caption className="al-sr">{caption}</caption>}
           <thead>
             <tr>
@@ -294,7 +342,7 @@ export function DataTable<Row>({
                   }
                 >
                   {columns.map((c, ci) => (
-                    <td key={c.key} className={tdClass(c)}>
+                    <td key={c.key} className={tdClass(c)} {...phoneAttrs(c, roles[ci])}>
                       {ci === 0 && selectable ? (
                         <input type="checkbox" className="al-sr" checked={on} onChange={() => toggle(id)} aria-label={`Select ${String(id)}`} />
                       ) : null}
@@ -319,6 +367,7 @@ export function GroupedTable<Row>({
   caption,
   className,
   onRowClick,
+  phoneRows = true,
 }: {
   columns: Column<Row>[]
   groups: { id: string; label: ReactNode; rows: Row[]; count?: number }[]
@@ -327,14 +376,17 @@ export function GroupedTable<Row>({
   caption?: string
   className?: string
   onRowClick?: (row: Row) => void
+  /** On phones, show each row as two short lines instead of a wide table (default on). */
+  phoneRows?: boolean
 }) {
   const idOf = getRowId ?? ((r: Row) => (r as unknown as { id: string | number }).id)
+  const roles = phoneRoles(columns)
   const [open, setOpen] = useState<string[]>(defaultExpanded ?? (groups[0] ? [groups[0].id] : []))
   const flip = (id: string) => setOpen(open.includes(id) ? open.filter((x) => x !== id) : open.concat([id]))
   return (
     <div className={['al-table-wrap', 'al-table-wrap--grouped', className ?? ''].filter(Boolean).join(' ')}>
       <div className="al-table-scroll">
-        <table className="al-table">
+        <table className={phoneRows ? 'al-table al-table--rows' : 'al-table'}>
           {caption && <caption className="al-sr">{caption}</caption>}
           <thead>
             <tr>
@@ -371,8 +423,8 @@ export function GroupedTable<Row>({
                         className={['al-tr', 'al-tr--child', onRowClick && 'al-tr--selectable'].filter(Boolean).join(' ')}
                         onClick={onRowClick ? () => onRowClick(row) : undefined}
                       >
-                        {columns.map((c) => (
-                          <td key={c.key} className={tdClass(c)}>
+                        {columns.map((c, ci) => (
+                          <td key={c.key} className={tdClass(c)} {...phoneAttrs(c, roles[ci])}>
                             {cellOf(c, row)}
                           </td>
                         ))}
@@ -552,9 +604,9 @@ export function Field({ label, children, hint, htmlFor }: { label: ReactNode; ch
 }
 
 /** Info / warning banner (`.notice`). */
-export function Notice({ children, warn, style }: { children: ReactNode; warn?: boolean; style?: CSSProperties }) {
+export function Notice({ children, warn, style, className }: { children: ReactNode; warn?: boolean; style?: CSSProperties; className?: string }) {
   return (
-    <div className={'notice' + (warn ? ' warn' : '')} style={style} role={warn ? 'alert' : 'status'}>
+    <div className={'notice' + (warn ? ' warn' : '') + (className ? ' ' + className : '')} style={style} role={warn ? 'alert' : 'status'}>
       <Icon name={warn ? 'alert' : 'info'} size={18} />
       <div style={{ minWidth: 0 }}>{children}</div>
     </div>
@@ -770,14 +822,79 @@ export function Icon({ name, size = 20, strokeWidth = 1.6, style }: { name: stri
 
 /* ---------- Page band ---------- */
 
+/** True when a tools box holds a search or filter that is on (so the closed box can say so). */
+function toolsActive(box: HTMLElement): boolean {
+  if (box.matches('[data-m-active="true"]') || box.querySelector('[data-m-active="true"]')) return true
+  const texts = box.querySelectorAll<HTMLInputElement>('input[type="search"], input[type="text"], input:not([type])')
+  if (Array.from(texts).some((i) => i.value.trim() !== '')) return true
+  // A filter select whose first option is "All …" (or blank) and something else is picked.
+  return Array.from(box.querySelectorAll<HTMLSelectElement>('select')).some((s) => {
+    const first = s.options[0]
+    return s.selectedIndex > 0 && !!first && (first.value === '' || /^(all|any)\b/i.test(first.text.trim()))
+  })
+}
+
+/**
+ * Phone "Search & filters" box (ARC-839, like LaunchPad ARC-837). A screen marks its search,
+ * filters, view switch, stats and hint banners with the `m-tools` class. On phones those stay
+ * hidden, with the band's own buttons, until the band's Search & filters button opens them, so
+ * the content starts right under the title. A green dot on the button means a search or filter
+ * is on. The box closes again when the screen changes. Desktop and tablet are unchanged.
+ */
+function usePhoneTools(band: RefObject<HTMLDivElement | null>) {
+  const [hasTools, setHasTools] = useState(false)
+  const [active, setActive] = useState(false)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const el = band.current
+    if (!el || typeof MutationObserver === 'undefined') return
+    const scope: HTMLElement = el.closest('.app-main') ?? document.body
+    let raf = 0
+    const check = () => {
+      raf = 0
+      const boxes = Array.from(scope.querySelectorAll<HTMLElement>('.m-tools'))
+      setHasTools(boxes.length > 0)
+      setActive(boxes.some(toolsActive))
+    }
+    const soon = () => {
+      if (!raf) raf = requestAnimationFrame(check)
+    }
+    check()
+    const mo = new MutationObserver(soon)
+    mo.observe(scope, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-m-active', 'value'] })
+    document.addEventListener('input', soon, true)
+    document.addEventListener('change', soon, true)
+    document.addEventListener('click', soon, true)
+    return () => {
+      mo.disconnect()
+      document.removeEventListener('input', soon, true)
+      document.removeEventListener('change', soon, true)
+      document.removeEventListener('click', soon, true)
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [band])
+  useEffect(() => {
+    document.body.classList.toggle('as-tools-open', open)
+    return () => document.body.classList.remove('as-tools-open')
+  }, [open])
+  return { hasTools, active, open, setOpen }
+}
+
 /**
  * The green title band at the top of every screen: module tile, overline, title, description,
- * and the screen's main actions on the right.
+ * and the screen's main actions on the right. On phones it is one slim line, and screens with
+ * `m-tools` parts get the Search & filters button (see usePhoneTools).
  */
 export function PageBand({ icon, over, title, desc, actions }: { icon: string; over: ReactNode; title: ReactNode; desc?: ReactNode; actions?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const tools = usePhoneTools(ref)
   return (
-    <div className="page-band" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '20px 24px', borderRadius: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, maxWidth: 820 }}>
+    <div
+      ref={ref}
+      className={'page-band' + (tools.hasTools ? ' has-tools' : '')}
+      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '20px 24px', borderRadius: 12 }}
+    >
+      <div className="band-main" style={{ display: 'flex', alignItems: 'center', gap: 16, maxWidth: 820 }}>
         <span className="mod-tile" aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
           <Icon name={icon} size={26} />
         </span>
@@ -791,7 +908,19 @@ export function PageBand({ icon, over, title, desc, actions }: { icon: string; o
           )}
         </div>
       </div>
-      {actions && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>{actions}</div>}
+      {tools.hasTools && (
+        <button type="button" className={'m-tools-btn' + (tools.open ? ' on' : '')} aria-expanded={tools.open} onClick={() => tools.setOpen(!tools.open)}>
+          <Icon name="filter" size={16} />
+          <span>Search &amp; filters</span>
+          {tools.active && <span className="m-tools-dot" title="A search or filter is on" />}
+          <Icon name="chevronDown" size={14} style={{ transform: tools.open ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease' }} />
+        </button>
+      )}
+      {actions && (
+        <div className="band-actions" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          {actions}
+        </div>
+      )}
     </div>
   )
 }

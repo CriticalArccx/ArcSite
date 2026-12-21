@@ -385,7 +385,7 @@ export default function JointPackPhotosPanel() {
 
       <OutboxNotice cachedAt={data?.cachedAt ?? null} />
 
-      <div className="between">
+      <div className="between m-tools">
         <Seg label="View" options={VIEWS} value={view} onChange={setView} />
         <span className="muted">
           {state === 'ready' ? `${totals.packs} joint pack${totals.packs === 1 ? '' : 's'} · ${totals.sidesOutstanding} side${totals.sidesOutstanding === 1 ? '' : 's'} outstanding · ` : ''}
@@ -433,7 +433,7 @@ export default function JointPackPhotosPanel() {
       )}
 
       {state === 'ready' && view !== 'gallery' && (
-        <div style={{ position: 'relative', maxWidth: 420 }}>
+        <div className="m-tools" style={{ position: 'relative', maxWidth: 420 }}>
           <label htmlFor="jp-q" className="dd-sr">
             Find an asset
           </label>
@@ -616,7 +616,7 @@ function JointPackGallery({ rows }: { rows: JointPackRow[] }) {
 
   return (
     <section className="stack" aria-label="Photo gallery">
-      <div className="between">
+      <div className="between m-tools">
         <FilterButtonGroup label="Side" options={[ALL, ...SIDES]} selected={sideFilter} onToggle={(v) => setSideFilter((cur) => toggleFilterValue(cur, v))} />
         <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
           <label htmlFor="jp-gq" className="dd-sr">

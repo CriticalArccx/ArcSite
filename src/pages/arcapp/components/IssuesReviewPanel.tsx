@@ -237,7 +237,7 @@ export default function IssuesReviewPanel() {
         />
       </ModuleSettingsSection>
 
-      <div className="row">
+      <div className="row m-tools">
         <SearchBox id="is-q" label="Search issues" value={q} onChange={setQ} />
         <Seg
           label="Priority"

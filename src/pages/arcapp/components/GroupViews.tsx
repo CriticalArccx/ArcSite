@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { Icon, Seg, StatusBadge } from '../../../arclab/ui'
+import { Icon, isPhone, Seg, StatusBadge } from '../../../arclab/ui'
 import type { Status } from '../../../arclab/ui'
 
 /**
@@ -17,7 +17,10 @@ export const VIEW_OPTIONS: Array<{ value: ViewMode; label: string }> = [
   { value: 'list', label: 'List' },
 ]
 
-/** View choice remembered per screen in localStorage, so a person's preferred layout sticks. */
+/**
+ * View choice remembered per screen in localStorage, so a person's preferred layout sticks.
+ * Until they pick one, phones open on List (two-line rows), like LaunchPad (ARC-839).
+ */
 export function useViewMode(screen: string, fallback: ViewMode): [ViewMode, (v: ViewMode) => void] {
   const key = `arcsite-view-${screen}`
   const [v, setV] = useState<ViewMode>(() => {
@@ -27,7 +30,7 @@ export function useViewMode(screen: string, fallback: ViewMode): [ViewMode, (v: 
     } catch {
       /* storage unavailable */
     }
-    return fallback
+    return isPhone() ? 'list' : fallback
   })
   const set = (next: ViewMode) => {
     setV(next)

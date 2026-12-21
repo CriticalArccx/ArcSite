@@ -510,7 +510,7 @@ function TamperSealsScreen() {
             <h2 className="h2">Seal log</h2>
             {state === 'ready' && <span className="cnt-chip">{filteredRows.length === rows.length ? rows.length : `${filteredRows.length} of ${rows.length}`}</span>}
           </div>
-          <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
+          <div className="m-tools" style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
             <label htmlFor="ts-q" className="dd-sr">
               Search seals
             </label>
@@ -521,7 +521,7 @@ function TamperSealsScreen() {
           </div>
         </div>
         {state === 'ready' && rows.length > 0 && (
-          <div className="between" style={{ alignItems: 'flex-start' }}>
+          <div className="between m-tools" style={{ alignItems: 'flex-start' }}>
             <div className="stack-s">
               <FilterButtonGroup label="Location" options={locations} selected={locationFilter} onToggle={(v) => setLocationFilter((cur) => toggleFilterValue(cur, v))} />
               <FilterButtonGroup label="Status" options={statuses} selected={statusFilter} onToggle={(v) => setStatusFilter((cur) => toggleFilterValue(cur, v))} />
