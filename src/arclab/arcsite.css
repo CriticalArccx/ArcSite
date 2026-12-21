@@ -578,3 +578,45 @@ a.btn-outline{color:var(--neutrals-lightmode-light-mode-Textprimary)}.matte a.bt
 .offline-pill.off .offline-pill-dot{background:#8a867c}
 @media (max-width:640px){.offline-pill{left:16px;bottom:84px}}
 .side-dot.wait{background:#d99a1e}
+
+/* ==========================================================================
+ * ARC-839: compact phone layout, so the module gets the screen (LaunchPad ARC-837).
+ * The header is one 48px row, each page band is one slim title line (the module tile,
+ * eyebrow and description are hidden), Dashboard stats scroll sideways in one row, and the
+ * bottom nav is shorter. Desktop and tablet are unchanged.
+ * ========================================================================== */
+@media (max-width:640px){
+  .app-header{min-height:48px !important;padding:4px 10px !important;gap:6px !important;flex-wrap:nowrap !important}
+  .app-header .brand > span{display:none}
+  .app-header .brand-logo{height:28px;width:auto}
+  .app-header .proj-btn{min-height:34px !important;padding:0 10px !important;font-size:13px !important;min-width:0;max-width:46vw;overflow:hidden;white-space:nowrap}
+  .app-header .icon-btn{min-height:40px !important;min-width:40px !important;width:40px;height:40px}
+  .app-main{padding:8px 10px 72px !important;gap:10px !important}
+
+  .page-band{flex-wrap:nowrap !important;padding:4px 6px 4px 12px !important;gap:8px !important;min-height:40px;box-sizing:border-box;border-radius:8px !important}
+  .page-band .band-main{flex:1 1 auto;min-width:0;gap:0 !important}
+  .page-band .band-main > div{min-width:0;gap:0 !important}
+  .page-band .mod-tile,.page-band .band-over,.page-band .band-desc{display:none !important}
+  .page-band h1{font-size:15px !important;line-height:1.3 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .page-band .band-actions{flex-wrap:nowrap !important;gap:4px !important;flex:0 1 auto;min-width:0;max-width:62vw;overflow-x:auto;scrollbar-width:none}
+  .page-band .band-actions::-webkit-scrollbar{display:none}
+  .page-band .band-actions .btn,.page-band .band-actions .seg-btn{min-height:32px !important;height:32px;padding:0 10px !important;font-size:13px !important;gap:4px !important;white-space:nowrap}
+  .page-band .band-actions .icon-btn{min-height:32px !important;min-width:32px !important;width:32px;height:32px}
+
+  .stats-grid{display:flex !important;flex-wrap:nowrap !important;gap:6px !important;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .stats-grid::-webkit-scrollbar{display:none}
+  .stats-grid .al-stat{flex:0 0 auto;min-width:104px;max-width:160px;padding:6px 10px !important;border-radius:8px}
+  .stats-grid .al-stat__label{font-size:10px !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stats-grid .al-stat__value{margin-top:0 !important;font-size:18px !important;line-height:1.25 !important}
+  .stats-grid .al-stat__unit{font-size:13px !important}
+  .stats-grid .al-stat__source{display:none !important}
+
+  /* Sidebar.tsx sets the desktop rail's top and height inline; pin the phone bar to the bottom. */
+  .nav-rail{top:auto !important;bottom:0 !important;height:58px !important}
+  .app-nav{height:58px !important}
+  .app-nav{padding:2px 6px !important}
+  .app-nav .nav-link{min-height:52px !important;min-width:68px;padding:2px 6px !important}
+  .hw-wrap{bottom:68px !important;right:10px !important}
+  .hw-btn{width:40px !important;height:40px !important}
+  .offline-pill{bottom:68px !important}
+}

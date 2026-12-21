@@ -777,7 +777,7 @@ export function Icon({ name, size = 20, strokeWidth = 1.6, style }: { name: stri
 export function PageBand({ icon, over, title, desc, actions }: { icon: string; over: ReactNode; title: ReactNode; desc?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="page-band" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '20px 24px', borderRadius: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, maxWidth: 820 }}>
+      <div className="band-main" style={{ display: 'flex', alignItems: 'center', gap: 16, maxWidth: 820 }}>
         <span className="mod-tile" aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
           <Icon name={icon} size={26} />
         </span>
@@ -791,7 +791,11 @@ export function PageBand({ icon, over, title, desc, actions }: { icon: string; o
           )}
         </div>
       </div>
-      {actions && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>{actions}</div>}
+      {actions && (
+        <div className="band-actions" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          {actions}
+        </div>
+      )}
     </div>
   )
 }
