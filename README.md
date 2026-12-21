@@ -1221,6 +1221,40 @@ markers, computed once by `useOpenItemsData()` (`OpenItemsTodoPanel.tsx`), calle
 - `arcapp_item_assignments` is wide open (`anon` + `authenticated`, no editor check) — same
   pattern as `arcapp_tasks`/`arcapp_teams`.
 
+## Site access, site by site (ARC-838, like LaunchPad)
+
+**Supersedes the role / `allowed_projects` notes in the next section.** Access is now managed one
+site at a time, the way LaunchPad's Manage Access works. There is no "All projects" option.
+
+- **Who's on a site:** `arcapp_project_members`, one row per person per site, with that person's
+  **role on that site** (Admin or Editor) and their company. Someone can be an admin on one site
+  and an editor on another. `CurrentUser.role` / `ctx.isAdmin` are the role on the open site.
+- **Settings → Access** (admins of the open site only) has three parts:
+  - **Pending requests**: Admit (pick the role and company) or Decline, one at a time or all at once.
+  - **Members**: change someone's role or company on this site, or remove them from this site
+    only. A site always keeps at least one admin.
+  - **Invite**: add someone by email (they're emailed a link), or Bulk add a pasted list (no emails).
+- **Requests:** someone who signs in and isn't on any site gets the **Request access** page
+  instead of being signed out. People already on a site use **Request access to another site** on
+  the project picker or the Projects page. The site's admins are emailed, and so is the requester
+  when they're admitted or declined. Emails go from arclab@ through the `access-email` function,
+  which uses the same mailer secrets as `seal-decision-email`.
+- **Database:** `supabase/site-access.sql` (tables, RLS, migration). The helpers every policy
+  already calls keep their names and now read memberships: `arcapp_user_allowed_project(p)`,
+  `is_arcapp_authorized()`, `is_arcapp_admin()` (admin of any site), plus the new
+  `arcapp_is_project_admin(p)`. Settings writes need admin of that site. Site admins manage only
+  their own site; the project creator can manage any site.
+- `arcapp_authorized_users` is now just the person record (email and display name, which the
+  assignment pickers use). A trigger creates it with someone's first site, mirrors their sites into
+  `role`/`allowed_projects` for anything older still reading those, and deletes it when their last
+  site is removed.
+- A new project (Projects → New project) makes its creator the first admin. The Pre-Arc "Invite
+  initial users to ArcSite" automation adds people to the project as editors.
+- **Migration:** everyone kept exactly the access they had. People on "All projects" became members
+  of every site that existed then (STY4, SAN-NT1B, RSE1A, SANDBOX), each with their current role.
+- **Until `site-access.sql` is applied**, the app falls back to the old model (`useCurrentUser.ts`,
+  `loadAccess`), so the client can ship first.
+
 ## Sign-in — a full-page gate, admins vs. editors, Google OAuth
 
 **As of 2026-09-24, the entire site requires signing in.** `AppShell.tsx` renders nothing else —

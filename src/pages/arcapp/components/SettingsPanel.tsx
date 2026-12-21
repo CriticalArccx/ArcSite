@@ -6,12 +6,12 @@ import { useTheme } from '../../../arclab/theme'
 import type { Theme } from '../../../arclab/theme'
 import { Card, Notice, Switch, Tabs } from '../../../arclab/ui'
 import WorkflowsBuilder from './WorkflowsBuilder'
-import AuthorizedUsersManager from './AuthorizedUsersManager'
+import SiteAccessManager from './SiteAccessManager'
 import SandboxDataCard from './SandboxDataCard'
 
 type TabId = 'users' | 'modules' | 'wf' | 'int'
 const TABS: Array<{ value: TabId; label: string }> = [
-  { value: 'users', label: 'Authorized users' },
+  { value: 'users', label: 'Access' },
   { value: 'modules', label: 'Modules and tabs' },
   { value: 'wf', label: 'Workflows' },
   { value: 'int', label: 'Integrations' },
@@ -24,10 +24,10 @@ const THEME_OPTS: Array<{ value: Theme; label: string; pv: string }> = [
 
 /**
  * Settings (ArcLab redesign "Settings"): the per-device Appearance picker, then four tabs —
- * Authorized users, Modules and tabs, Workflows and Integrations. Each module's own settings
+ * Access (who can open this site, ARC-838), Modules and tabs, Workflows and Integrations. Each module's own settings
  * (script URLs, folders, To-Do options) live on that module's page; what's here is app-wide or
- * decides whether a module exists at all. Everyone can view; only admins can change (Workflows
- * stay open to any editor, as before).
+ * decides whether a module exists at all. Everyone can view; only admins of this site can change
+ * (Workflows stay open to any editor, as before).
  */
 export default function SettingsPanel({ ctx }: { ctx: ShellContext }) {
   const [params, setParams] = useSearchParams()
@@ -79,9 +79,9 @@ export default function SettingsPanel({ ctx }: { ctx: ShellContext }) {
 
       <Tabs tabs={TABS} value={tab} onChange={setTab} label="Settings sections" />
 
-      {!isAdmin && tab !== 'wf' && <Notice>You can see how this project is configured, but only an admin can change it.</Notice>}
+      {!isAdmin && tab !== 'wf' && <Notice>You can see how this project is configured, but only an admin of this site can change it.</Notice>}
 
-      {tab === 'users' && <AuthorizedUsersManager canEdit={isAdmin} />}
+      {tab === 'users' && <SiteAccessManager canEdit={isAdmin} userEmail={ctx.userEmail} />}
       {tab === 'modules' && <ModulesTab ctx={ctx} />}
       {tab === 'wf' && <WorkflowsBuilder canEdit={ctx.canManageWorkflows} canEditItems={ctx.canEdit} />}
       {tab === 'int' && <IntegrationsTab ctx={ctx} />}

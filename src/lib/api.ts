@@ -2855,55 +2855,210 @@ export function queueGoogleTasksPush(): void {
 }
 
 // ---------------------------------------------------------------------------
-// authorized users — who may sign in to ArcSite at all, and whether they're an admin or editor
-// (arcapp_authorized_users). As of 2026-09-24 this table is the entire access-control model for
-// ArcSite: no `role` here means no access to the site at all (see the `!user` gate in AppShell.tsx)
-// — deliberately its own table, never STY4authorized_editors (LaunchPad's shared edit-rights
-// table, with its own separate is_admin/role columns for a different purpose). The actual sign-in
-// gate (checking a freshly signed-in email against this table and signing back out if absent)
-// lives in src/lib/useCurrentUser.ts, not here — this section is just the admin management CRUD,
-// admin-gated (not just editor-gated) since managing who can sign in and who's an admin is itself
-// an admin-only action.
+// Site access (ARC-838) — who can open which site, and their role there, the way LaunchPad's
+// Manage Access works: one arcapp_project_members row per person per site (admin or editor on
+// THAT site), people asking to join a site (arcapp_access_requests) that the site's admins Admit
+// or Decline, and admins inviting people straight in. There is no "every site" access any more.
+// arcapp_authorized_users is now just the person record (email + display name), kept in step with
+// memberships by a trigger — see supabase/site-access.sql. The sign-in gate that reads a person's
+// own memberships lives in src/lib/useCurrentUser.ts.
 // ---------------------------------------------------------------------------
 
 export type UserRole = 'admin' | 'editor'
-/** `allowedProjects`: null means unrestricted (every project in PROJECTS) — the historical
- * default, and still what a freshly bulk-added person gets. A non-null array restricts that
- * person's access (both the Topbar project switcher and, server-side, every project_key-scoped
- * table's RLS write policy — see arcapp_user_allowed_project() in supabase/policies.sql) to just
- * those projects. Added 2026-11-02: before this, any authorized ArcSite user (admin or editor)
- * could switch into and write any project's data, regardless of which site they actually worked
- * on — see useCurrentUser.ts and Topbar.tsx for the client-side half of this gate. */
-export type AuthorizedUser = { id: string; email: string; name: string; role: UserRole; allowedProjects: ProjectKey[] | null }
 
-function parseAllowedProjects(v: unknown): ProjectKey[] | null {
-  if (!Array.isArray(v)) return null
-  const keys = v.filter(isProjectKey)
-  return keys.length ? keys : null
+export type SiteMember = { id: string; email: string; name: string; role: UserRole; company: string; addedBy: string; createdAt: string }
+export type AccessRequest = {
+  id: string
+  email: string
+  name: string
+  company: string
+  projectKey: ProjectKey
+  requestedRole: UserRole
+  note: string
+  createdAt: string
 }
 
-async function getAuthorizedUsers(): Promise<AuthorizedUser[]> {
-  const res = await supabase.from('arcapp_authorized_users').select('id, email, name, role, allowed_projects').order('email', { ascending: true })
-  const rows = unwrap(res) as Array<{ id: string; email: string; name: string | null; role: string | null; allowed_projects: string[] | null }>
+const asRole = (v: unknown): UserRole => (v === 'admin' ? 'admin' : 'editor')
+const normEmail = (e: string) => e.trim().toLowerCase()
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** Display names by lower-cased email, from the person records an authorized caller can read. */
+async function namesByEmail(): Promise<Map<string, string>> {
+  const res = await supabase.rpc('arcapp_authorized_users_directory')
+  const out = new Map<string, string>()
+  if (res.error) return out
+  for (const r of (res.data ?? []) as Array<{ email: string; name: string | null }>) out.set(r.email.toLowerCase(), r.name ?? '')
+  return out
+}
+
+export async function getSiteMembers(projectKey: ProjectKey = CURRENT_PROJECT): Promise<SiteMember[]> {
+  const [res, names] = await Promise.all([
+    supabase.from('arcapp_project_members').select('id, email, role, company, added_by, created_at').eq('project_key', projectKey).order('email'),
+    namesByEmail(),
+  ])
+  const rows = unwrap(res) as Array<{ id: string; email: string; role: string; company: string | null; added_by: string | null; created_at: string }>
   return rows.map((r) => ({
     id: r.id,
     email: r.email,
-    name: r.name ?? '',
-    role: r.role === 'admin' ? 'admin' : 'editor',
-    allowedProjects: parseAllowedProjects(r.allowed_projects),
+    name: names.get(r.email) ?? '',
+    role: asRole(r.role),
+    company: r.company ?? '',
+    addedBy: r.added_by ?? '',
+    createdAt: r.created_at,
   }))
 }
-export function useGetAuthorizedUsers() {
-  return useApiFn(getAuthorizedUsers)
+
+/** Sets a person's display name (it's the same on every site). Empty names are left alone. */
+async function setPersonName(email: string, name: string): Promise<void> {
+  const n = name.trim()
+  if (!n) return
+  const res = await supabase.from('arcapp_authorized_users').update({ name: n }).ilike('email', normEmail(email))
+  if (res.error) throw new Error(res.error.message)
 }
 
-/** Just enough to pick someone from a dropdown — no role, no allowedProjects. Added 2026-11-03:
- * who's authorized for which project is now admin-only information (see
- * `authorized_users_select_admins` in policies.sql, which replaced the old "any signed-in user can
- * read the whole roster" policy), but every "assign to a specific person" UI still needs a
- * name/email roster regardless of role — `arcapp_authorized_users_directory()` is a SECURITY
- * DEFINER function (same trusted pattern as is_arcapp_admin/is_arcapp_authorized above it in
- * policies.sql) that hands back only that, and only to someone who's themselves on the roster. */
+/** Adds someone to a site, or changes their role/company if they're already on it. */
+export async function upsertSiteMember(params: { email: string; name?: string; role: UserRole; company?: string; projectKey?: ProjectKey }): Promise<void> {
+  const email = normEmail(params.email)
+  if (!EMAIL_RE.test(email)) throw new Error('Enter a valid email address.')
+  const who = (await getCurrentUserEmail()) || 'admin'
+  const res = await supabase
+    .from('arcapp_project_members')
+    .upsert(
+      { email, project_key: params.projectKey ?? CURRENT_PROJECT, role: params.role, company: (params.company ?? '').trim(), added_by: who },
+      { onConflict: 'email,project_key' },
+    )
+  if (res.error) throw new Error(res.error.message)
+  if (params.name) await setPersonName(email, params.name)
+}
+
+export async function updateSiteMember(id: string, patch: { role?: UserRole; company?: string }): Promise<void> {
+  const res = await supabase.from('arcapp_project_members').update(patch).eq('id', id).select('id')
+  if (res.error) throw new Error(res.error.message)
+  if (!res.data || res.data.length === 0) throw new Error("The change didn't apply. Only an admin of this site can change its members.")
+}
+
+export async function updateSiteMemberName(email: string, name: string): Promise<void> {
+  await setPersonName(email, name)
+}
+
+/** Removes someone from this site only. Their other sites are untouched. */
+export async function removeSiteMember(id: string): Promise<void> {
+  const res = await supabase.from('arcapp_project_members').delete().eq('id', id).select('id')
+  if (res.error) throw new Error(res.error.message)
+  if (!res.data || res.data.length === 0) throw new Error("Nothing was removed. Only an admin of this site can remove its members.")
+}
+
+/** Bulk invite to one site, add-only: anyone already on the site is left as they are. */
+export async function bulkAddSiteMembers(
+  entries: Array<{ email: string; name: string; role: UserRole }>,
+  projectKey: ProjectKey = CURRENT_PROJECT,
+): Promise<{ added: string[]; skipped: string[] }> {
+  const byEmail = new Map<string, { email: string; name: string; role: UserRole }>()
+  for (const e of entries) {
+    const email = normEmail(e.email)
+    if (EMAIL_RE.test(email)) byEmail.set(email, { email, name: e.name.trim(), role: e.role })
+  }
+  if (byEmail.size === 0) return { added: [], skipped: [] }
+  const existingRes = await supabase.from('arcapp_project_members').select('email').eq('project_key', projectKey)
+  const existing = new Set((unwrap(existingRes) as Array<{ email: string }>).map((r) => r.email))
+  const toAdd = Array.from(byEmail.values()).filter((e) => !existing.has(e.email))
+  const skipped = Array.from(byEmail.keys()).filter((e) => existing.has(e))
+  if (toAdd.length === 0) return { added: [], skipped }
+  const who = (await getCurrentUserEmail()) || 'admin'
+  const res = await supabase.from('arcapp_project_members').insert(toAdd.map((e) => ({ email: e.email, project_key: projectKey, role: e.role, added_by: who })))
+  if (res.error) throw new Error(res.error.message)
+  for (const e of toAdd) await setPersonName(e.email, e.name).catch(() => {})
+  return { added: toAdd.map((e) => e.email), skipped }
+}
+
+function toRequest(r: Record<string, unknown>): AccessRequest {
+  return {
+    id: String(r.id),
+    email: String(r.email ?? ''),
+    name: String(r.name ?? ''),
+    company: String(r.company ?? ''),
+    projectKey: String(r.project_key ?? ''),
+    requestedRole: asRole(r.requested_role),
+    note: String(r.note ?? ''),
+    createdAt: String(r.created_at ?? ''),
+  }
+}
+
+const REQUEST_COLS = 'id, email, name, company, project_key, requested_role, note, created_at'
+
+/** Pending requests for a site (admins of that site only, by RLS). */
+export async function getAccessRequests(projectKey: ProjectKey = CURRENT_PROJECT): Promise<AccessRequest[]> {
+  const res = await supabase.from('arcapp_access_requests').select(REQUEST_COLS).eq('project_key', projectKey).order('created_at')
+  return (unwrap(res) as Array<Record<string, unknown>>).map(toRequest)
+}
+
+/** The signed-in person's own pending requests, any site. */
+export async function getMyAccessRequests(): Promise<AccessRequest[]> {
+  const email = normEmail(await getCurrentUserEmail())
+  if (!email) return []
+  const res = await supabase.from('arcapp_access_requests').select(REQUEST_COLS).eq('email', email).order('created_at')
+  return (unwrap(res) as Array<Record<string, unknown>>).map(toRequest)
+}
+
+/** Emails around access. Never throws: returns a warning to show, or '' when it was sent. */
+export async function sendAccessEmail(body: { action: 'requested' | 'admitted' | 'invited'; projectKey: ProjectKey; email?: string }): Promise<string> {
+  try {
+    const { data, error } = await supabase.functions.invoke('access-email', { body })
+    if (error) return `the email couldn't be sent (${error.message})`
+    const r = (data ?? {}) as { sent?: boolean; error?: string }
+    return r.sent ? '' : `the email wasn't sent: ${r.error || 'no reason given'}`
+  } catch (e) {
+    return `the email couldn't be sent (${e instanceof Error ? e.message : String(e)})`
+  }
+}
+
+/** Asks to join a site, then lets that site's admins know. Returns an email warning, or ''. */
+export async function requestSiteAccess(params: { projectKey: ProjectKey; name: string; company: string; role: UserRole; note: string }): Promise<string> {
+  const email = normEmail(await getCurrentUserEmail())
+  if (!email) throw new Error('Sign in first.')
+  const res = await supabase.from('arcapp_access_requests').insert({
+    email,
+    project_key: params.projectKey,
+    name: params.name.trim(),
+    company: params.company.trim(),
+    requested_role: params.role,
+    note: params.note.trim(),
+  })
+  if (res.error) {
+    if (res.error.code === '23505') throw new Error('You’ve already asked for access to that site. Its admins have been told.')
+    if (/row-level security/i.test(res.error.message)) throw new Error('You already have access to that site.')
+    throw new Error(res.error.message)
+  }
+  return sendAccessEmail({ action: 'requested', projectKey: params.projectKey })
+}
+
+export async function withdrawAccessRequest(id: string): Promise<void> {
+  const res = await supabase.from('arcapp_access_requests').delete().eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+
+/** Admit: adds them to the site with the chosen role/company (which clears the request), then emails them. */
+export async function admitAccessRequest(req: AccessRequest, role: UserRole, company: string): Promise<string> {
+  await upsertSiteMember({ email: req.email, name: req.name, role, company, projectKey: req.projectKey })
+  return sendAccessEmail({ action: 'admitted', projectKey: req.projectKey, email: req.email })
+}
+
+/** Decline: the access-email function deletes the request and emails the requester. */
+export async function declineAccessRequest(req: AccessRequest): Promise<string> {
+  const { data, error } = await supabase.functions.invoke('access-email', { body: { action: 'declined', projectKey: req.projectKey, requestId: req.id } })
+  if (error) {
+    // The function couldn't be reached: still decline, just without the email.
+    const res = await supabase.from('arcapp_access_requests').delete().eq('id', req.id)
+    if (res.error) throw new Error(res.error.message)
+    return `the email couldn't be sent (${error.message})`
+  }
+  const r = (data ?? {}) as { declined?: boolean; sent?: boolean; error?: string }
+  if (!r.declined) throw new Error(r.error || 'Couldn’t decline the request.')
+  return r.sent ? '' : `the email wasn't sent: ${r.error || 'no reason given'}`
+}
+
+/** Just enough to pick someone from a dropdown: name and email, for anyone authorized. People with
+ * no site left are removed from the roster by the membership trigger, so they drop out of here. */
 export type PersonOption = { id: string; email: string; name: string }
 
 async function getAuthorizedUsersDirectory(): Promise<PersonOption[]> {
@@ -2915,75 +3070,4 @@ async function getAuthorizedUsersDirectory(): Promise<PersonOption[]> {
 }
 export function useGetAuthorizedUsersDirectory() {
   return useApiFn(getAuthorizedUsersDirectory)
-}
-
-async function saveAuthorizedUser(params: {
-  id?: string
-  email: string
-  name: string
-  role: UserRole
-  allowedProjects?: ProjectKey[] | null
-}): Promise<{ id: string }> {
-  const email = params.email.trim().toLowerCase()
-  if (!email) throw new Error('An email is required.')
-  const who = (await getCurrentUserEmail()) || 'admin'
-
-  const record = {
-    email,
-    name: params.name.trim(),
-    role: params.role,
-    allowed_projects: params.allowedProjects ?? null,
-    added_by: who,
-  }
-  const res = params.id
-    ? await supabase.from('arcapp_authorized_users').update(record).eq('id', params.id).select('id').single()
-    : await supabase.from('arcapp_authorized_users').insert(record).select('id').single()
-  const row = unwrap(res) as { id: string }
-  return { id: row.id }
-}
-export function useSaveAuthorizedUser() {
-  return useApiFn(saveAuthorizedUser)
-}
-
-/** Adds many people at once (Settings → Authorized Users → Bulk Add) — deliberately ADD-only, not
- * upsert: an email already on the roster is left completely untouched (role, name, everything)
- * rather than silently overwritten by whatever the bulk paste happened to specify, since a bulk
- * list someone pastes in might not even be thinking about roles for people already added. Existing
- * emails are reported back as skipped so the admin can see what happened, not just a row count. */
-async function bulkAddAuthorizedUsers(params: { entries: Array<{ email: string; name: string; role: UserRole }> }): Promise<{ added: string[]; skipped: string[] }> {
-  const who = (await getCurrentUserEmail()) || 'admin'
-
-  // De-dupe by email within the pasted batch itself (last occurrence wins), case/whitespace-
-  // insensitive, same normalization saveAuthorizedUser already applies one row at a time.
-  const byEmail = new Map<string, { email: string; name: string; role: UserRole }>()
-  for (const e of params.entries) {
-    const email = e.email.trim().toLowerCase()
-    if (!email) continue
-    byEmail.set(email, { email, name: e.name.trim(), role: e.role })
-  }
-  if (byEmail.size === 0) return { added: [], skipped: [] }
-
-  const existingRes = await supabase.from('arcapp_authorized_users').select('email')
-  const existing = new Set((unwrap(existingRes) as Array<{ email: string }>).map((r) => r.email.toLowerCase()))
-
-  const toInsert = Array.from(byEmail.values()).filter((e) => !existing.has(e.email))
-  const skipped = Array.from(byEmail.keys()).filter((email) => existing.has(email))
-  if (toInsert.length === 0) return { added: [], skipped }
-
-  const records = toInsert.map((e) => ({ email: e.email, name: e.name, role: e.role, added_by: who }))
-  const res = await supabase.from('arcapp_authorized_users').insert(records)
-  if (res.error) throw new Error(res.error.message)
-  return { added: toInsert.map((e) => e.email), skipped }
-}
-export function useBulkAddAuthorizedUsers() {
-  return useApiFn(bulkAddAuthorizedUsers)
-}
-
-async function deleteAuthorizedUser(params: { id: string }): Promise<{ id: string }> {
-  const res = await supabase.from('arcapp_authorized_users').delete().eq('id', params.id)
-  if (res.error) throw new Error(res.error.message)
-  return { id: params.id }
-}
-export function useDeleteAuthorizedUser() {
-  return useApiFn(deleteAuthorizedUser)
 }

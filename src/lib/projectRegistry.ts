@@ -102,6 +102,14 @@ export async function saveProject(d: ProjectDraft, isNew: boolean): Promise<void
     updated_by: email || 'admin',
     updated_at: now,
   }))
+  // ARC-838: a new site starts with nobody on it, so whoever creates it is its first admin. Done
+  // before the settings, which need an admin of the site to write.
+  if (isNew && email) {
+    const mres = await supabase
+      .from('arcapp_project_members')
+      .upsert({ email: email.toLowerCase(), project_key: d.key, role: 'admin', added_by: email }, { onConflict: 'email,project_key' })
+    if (mres.error && !/does not exist|schema cache/i.test(mres.error.message)) throw new Error(`The project was saved, but you couldn’t be made its admin: ${mres.error.message}`)
+  }
   const sres = await supabase.from('arcapp_settings').upsert(settings, { onConflict: 'project_key,setting_key' })
   if (sres.error) throw new Error(`The project was saved, but its settings weren’t: ${sres.error.message}`)
   await loadProjectRegistry()

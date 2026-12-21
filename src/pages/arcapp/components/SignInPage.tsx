@@ -25,9 +25,8 @@ const chipStyle = {
 /**
  * The sign-in screen (ArcLab redesign "SignIn"): a dark brand panel on the left, the sign-in card
  * on the right. ArcSite renders nothing else until a real, authorized session exists. AppShell.tsx
- * shows this whenever `!user`: nobody has signed in yet, a sign-in is still resolving, or the
- * email isn't on arcapp_authorized_users (useCurrentUser.ts signs that case straight back out and
- * passes `authError` here).
+ * shows this whenever `!user`: nobody has signed in yet, or a sign-in is still resolving. Someone
+ * signed in who isn't on any site yet gets RequestAccessPage instead (ARC-838).
  */
 export default function SignInPage({ loading, authError, onGoogle, onEmail, onClearError }: Props) {
   const [email, setEmail] = useState('')
@@ -168,7 +167,7 @@ export default function SignInPage({ loading, authError, onGoogle, onEmail, onCl
             )}
           </Card>
           <p style={{ margin: '16px 0 0', textAlign: 'center', fontSize: 12, lineHeight: 1.5, color: 'var(--neutrals-lightmode-light-mode-Textsecondary)' }}>
-            Only people on the Authorized Users list can sign in. Ask a project admin for access.
+            New here? Sign in, then request access to your site. Its admins will let you in.
           </p>
         </div>
       </main>

@@ -171,8 +171,9 @@ async function neta(db: SupabaseClient, action: string, b: Row): Promise<Respons
 async function reset(req: Request, b: Row): Promise<Response> {
   const url = Deno.env.get('SUPABASE_URL')!
   const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } })
-  const [{ data: isAdmin }, { data: allowed }, { data: who }] = await Promise.all([caller.rpc('is_arcapp_admin'), caller.rpc('arcapp_user_allowed_project', { p: P }), caller.auth.getUser()])
-  if (!isAdmin || !allowed || !who?.user?.email) return json({ error: 'Only an ArcSite admin with access to SANDBOX can reset its sample data.' }, 403)
+  // ARC-838: roles are per site, so this needs admin on SANDBOX itself.
+  const [{ data: isAdmin }, { data: who }] = await Promise.all([caller.rpc('arcapp_is_project_admin', { p: P }), caller.auth.getUser()])
+  if (!isAdmin || !who?.user?.email) return json({ error: 'Only an admin of SANDBOX can reset its sample data.' }, 403)
 
   const db = admin()
   const email = who.user.email.toLowerCase()
