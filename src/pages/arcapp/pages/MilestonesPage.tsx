@@ -228,7 +228,7 @@ export default function MilestonesPage() {
         }
       />
 
-      <div className="row">
+      <div className="row m-tools">
         <span className="lbl">Thresholds</span>
         <StatusBadge status="success" label={`${niceStatusLabel(styles.complete.label)} ${thresholds.complete}%`} size="compact" />
         <StatusBadge status="inProgress" label={`${niceStatusLabel(styles.go.label)} ${thresholds.go}%+`} size="compact" />
@@ -250,7 +250,7 @@ export default function MilestonesPage() {
 
       <div className="as-split">
         <div className="stack">
-          <div className="between">
+          <div className="between m-tools">
             <ViewSeg value={view} onChange={setView} />
             {!canEdit && <span className="muted">Sign in as an authorized editor to add or edit deliverables.</span>}
           </div>

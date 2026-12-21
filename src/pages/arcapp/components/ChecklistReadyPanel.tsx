@@ -143,7 +143,7 @@ export default function ChecklistReadyPanel() {
         />
       </ModuleSettingsSection>
 
-      <div className="row">
+      <div className="row m-tools">
         <SearchBox id="cl-q" label="Search checklists" value={q} onChange={setQ} />
         <label htmlFor="cl-type" className="dd-sr">
           Checklist type

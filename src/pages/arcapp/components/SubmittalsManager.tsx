@@ -496,7 +496,7 @@ export default function SubmittalsManager({ canEdit }: { canEdit: boolean }) {
         </Card>
       )}
 
-      <div className="between" style={{ flexWrap: 'wrap', gap: 12 }}>
+      <div className="between m-tools" style={{ flexWrap: 'wrap', gap: 12 }}>
         <Seg
           label="View"
           options={[

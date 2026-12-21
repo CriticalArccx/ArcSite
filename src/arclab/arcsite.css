@@ -620,3 +620,97 @@ a.btn-outline{color:var(--neutrals-lightmode-light-mode-Textprimary)}.matte a.bt
   .hw-btn{width:40px !important;height:40px !important}
   .offline-pill{bottom:68px !important}
 }
+
+/* ---------- ARC-839 (after LaunchPad's first phone test): Search & filters box ----------
+ * Screens tag their search, filters, view switch, stats and hint banners `m-tools`. On phones
+ * those, and the band's own buttons, stay hidden until the band's Search & filters button opens
+ * them (PageBand / usePhoneTools in ui.tsx). Desktop and tablet never show the button. */
+.m-tools-btn{display:none}
+.nav-more,.nav-sheet,.nav-sheet-back{display:none}
+@media (max-width:640px){
+  .m-tools-btn{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:32px;padding:0 10px;border:1px solid var(--neutrals-lightmode-light-mode-Borderstrong,#b2aea4);border-radius:6px;background:transparent;color:inherit;font:600 13px/1 'Roboto',sans-serif;cursor:pointer;white-space:nowrap}
+  .m-tools-btn.on{border-color:#4ebd4f;background:var(--Arc-Green-tint,#eaf6ea);color:#22663b}
+  .m-tools-dot{width:8px;height:8px;border-radius:9999px;background:#4ebd4f}
+  /* Closed: only the module's name and the button. */
+  body:not(.as-tools-open) .app-main .m-tools{display:none !important}
+  body:not(.as-tools-open) .page-band.has-tools .band-actions{display:none !important}
+  /* Open: the band's own buttons go on a second line; the tools show in place, compact. */
+  body.as-tools-open .page-band.has-tools{flex-wrap:wrap !important}
+  body.as-tools-open .page-band.has-tools .band-actions{flex:1 1 100%;max-width:none;justify-content:flex-end}
+  .m-tools{gap:6px !important;row-gap:6px !important}
+  .m-tools .btn{min-height:34px !important;height:auto;padding:0 10px !important;font-size:13px !important}
+  .m-tools .seg{padding:2px !important;gap:2px !important}
+  .m-tools .seg-btn{min-height:30px !important;padding:0 10px !important;font-size:13px !important}
+  .m-tools .icon-btn{min-height:34px !important;min-width:34px !important;width:34px;height:34px}
+  .m-tools input:not([type=checkbox]):not([type=radio]),.m-tools select{min-height:34px !important;font-size:16px}
+
+  /* ---------- Formatted lines: DataTable / GroupedTable rows ----------
+   * Line 1: id, title and status (cut with "…"). Line 2: the other details, small and grey.
+   * Empty cells drop out. Column.phone in ui.tsx picks each cell's place. */
+  .al-table-scroll:has(> .al-table--rows){overflow:visible}
+  .al-table--rows,.al-table--rows tbody{display:block;width:100%}
+  .al-table--rows thead{display:none}
+  .al-table--rows tr.al-tr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;padding:8px 12px;border-bottom:1px solid var(--neutrals-lightmode-light-mode-Border)}
+  .al-table--rows tr.al-tr:last-child{border-bottom:0}
+  .al-table--rows tr.al-tr::after{content:'';order:3;flex:0 0 100%;height:0}
+  .al-table--rows .al-td{display:block;min-width:0;padding:0 !important;border:0 !important;background:transparent !important;box-shadow:none !important;font-size:13px;text-align:left !important}
+  .al-table--rows .al-td:empty,.al-table--rows .al-td[data-ph=hide]{display:none !important}
+  .al-table--rows .al-td[data-ph=lead]{order:1;flex:none;font-size:12px}
+  .al-table--rows .al-td[data-ph=title]{order:1;flex:1 1 0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .al-table--rows .al-td[data-ph=end]{order:2;flex:none;max-width:55%;overflow:hidden}
+  .al-table--rows .al-td[data-ph=line]{order:4;max-width:100%;font-size:12px;color:var(--neutrals-lightmode-light-mode-Textsecondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .al-table--rows .al-td[data-ph-label]::before{content:attr(data-ph-label) ' ';font-weight:600}
+  .al-table--rows .al-td .al-status{max-width:100%}
+  .al-table--rows tr.al-tr--selected,.al-table--rows tr.al-tr--selected:hover{background:var(--Arc-Green-tint);box-shadow:inset 3px 0 0 var(--Arc-Green)}
+  .al-table--rows tr.al-tr:hover{background:var(--neutrals-lightmode-light-mode-Page)}
+  .al-table--rows tr.al-tr--child{padding-left:20px}
+  .al-table--rows tr.al-group,.al-table--rows tr.al-group > th{display:block;width:100%}
+  .al-table--rows tr.al-tr > td[colspan]{flex:1 1 100%;text-align:center !important;padding:12px 0 !important}
+
+  /* ---------- Details open full screen; the help button steps aside ---------- */
+  body:has(.drawer) .hw-wrap,body:has(.nav-sheet) .hw-wrap,body:has(.ba-modal) .hw-wrap{display:none !important}
+
+  /* ---------- Bottom nav: four places and More (Sidebar.tsx) ---------- */
+  .app-nav{overflow-x:hidden !important;justify-content:space-around}
+  .app-nav .nav-link:not(.nav-pin):not(.nav-more),.app-nav .nav-foot{display:none !important}
+  .app-nav .nav-link{flex:1 1 0;min-width:0 !important;max-width:110px}
+  .app-nav .nav-link span{overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .nav-more{display:flex;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+  .nav-sheet-back{display:block;position:fixed;inset:0;z-index:1;background:rgba(20,23,24,.35)}
+  .nav-sheet{display:flex;flex-direction:column;gap:10px;position:fixed;left:0;right:0;bottom:58px;z-index:2;max-height:calc(100dvh - 120px);overflow-y:auto;padding:10px 12px 12px;border-radius:14px 14px 0 0;background:var(--neutrals-lightmode-light-mode-Surface,#fff);color:var(--neutrals-lightmode-light-mode-Textprimary,#141718);box-shadow:0 -8px 24px rgba(20,23,24,.25)}
+  .nav-sheet-head{display:flex;align-items:center;justify-content:space-between;padding-left:4px}
+  .nav-sheet-head .icon-btn{min-height:36px !important;min-width:36px !important;width:36px;height:36px}
+  .nav-sheet-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .nav-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:68px;padding:6px 4px;border-radius:10px;border:1px solid var(--neutrals-lightmode-light-mode-Border,#e7e5df);color:inherit;text-decoration:none;font:500 12px/1.25 'Roboto',sans-serif;text-align:center}
+  .nav-tile span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nav-tile.active{border-color:#4ebd4f;background:var(--Arc-Green-tint,#eaf6ea);color:#22663b}
+  .nav-sheet-foot{display:flex;flex-direction:column;border-top:1px solid var(--neutrals-lightmode-light-mode-Border,#e7e5df);padding-top:6px}
+  .nav-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 8px;border-radius:8px;color:inherit;text-decoration:none;font:500 14px/1.3 'Roboto',sans-serif}
+  .nav-row.active{color:#22663b;background:var(--Arc-Green-tint,#eaf6ea)}
+}
+
+/* ---------- ARC-839: the same two-line rows for the custom `.tbl` lists that opt in
+ * (`tbl--rows`: Activities list, To-Do list). Cells carry data-ph like DataTable's. */
+@media (max-width:640px){
+  .tbl-wrap:has(> .tbl--rows){overflow:visible}
+  .tbl.tbl--rows,.tbl--rows tbody{display:block;width:100%;min-width:0 !important}
+  .tbl--rows thead{display:none}
+  .tbl--rows tbody tr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;padding:8px 12px;border-bottom:1px solid var(--neutrals-lightmode-light-mode-Border)}
+  .tbl--rows tbody tr:last-child{border-bottom:0}
+  .tbl--rows tbody tr::after{content:'';order:3;flex:0 0 100%;height:0}
+  .tbl--rows tbody td{display:block;min-width:0;padding:0 !important;border:0 !important;background:transparent !important;font-size:13px;text-align:left}
+  .tbl--rows tbody td:empty,.tbl--rows tbody td[data-ph=hide]{display:none !important}
+  .tbl--rows tbody td:not([data-ph]):not([colspan]):not(:first-child){display:none}
+  .tbl--rows tbody td:not([data-ph]):not([colspan]):first-child{flex:1 1 100%}
+  .tbl--rows tbody td[colspan]{flex:1 1 100%;text-align:center;padding:12px 0 !important}
+  .tbl--rows tbody td[data-ph=lead]{order:1;flex:none;font-size:12px}
+  .tbl--rows tbody td[data-ph=title]{order:1;flex:1 1 0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tbl--rows tbody td[data-ph=title]{display:flex;align-items:center;gap:6px}
+  .tbl--rows tbody td[data-ph=title] > *{flex:none}
+  .tbl--rows tbody td[data-ph=title] > :is(.rowbtn,.ws-tbtn){flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+  .tbl--rows tbody td[data-ph=end]{order:2;flex:none;max-width:55%;overflow:hidden}
+  .tbl--rows tbody td[data-ph=end] .icon-btn{min-height:32px !important;min-width:32px !important;width:32px;height:32px}
+  .tbl--rows tbody td[data-ph=line]{order:4;max-width:100%;font-size:12px;color:var(--neutrals-lightmode-light-mode-Textsecondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tbl--rows tbody td[data-ph-label]::before{content:attr(data-ph-label) ' ';font-weight:600}
+  .tbl--rows tbody tr.sel{background:var(--Arc-Green-tint);box-shadow:inset 3px 0 0 var(--Arc-Green)}
+}

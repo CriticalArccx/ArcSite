@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Seg, StatusBadge } from '../../../arclab/ui'
+import { isPhone, Seg, StatusBadge } from '../../../arclab/ui'
 import type { Status } from '../../../arclab/ui'
 import './workViews.css'
 
@@ -17,7 +17,11 @@ export const VIEW_OPTIONS: Array<{ value: ViewKind; label: string }> = [
   { value: 'list', label: 'List' },
 ]
 
-/** View switch remembered per screen in localStorage, so a person's choice sticks. */
+
+/**
+ * View switch remembered per screen in localStorage, so a person's choice sticks. Until they
+ * pick one, phones open on List (two-line rows), like LaunchPad (ARC-839).
+ */
 export function useStoredView(key: string, def: ViewKind): [ViewKind, (v: ViewKind) => void] {
   const storageKey = `arcsite-view-${key}`
   const [v, setV] = useState<ViewKind>(() => {
@@ -27,7 +31,7 @@ export function useStoredView(key: string, def: ViewKind): [ViewKind, (v: ViewKi
     } catch {
       /* ignore */
     }
-    return def
+    return isPhone() ? 'list' : def
   })
   const set = (n: ViewKind) => {
     setV(n)

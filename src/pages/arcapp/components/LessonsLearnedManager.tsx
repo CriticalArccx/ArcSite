@@ -203,7 +203,7 @@ export default function LessonsLearnedManager({ canEdit }: { canEdit: boolean })
         }
       />
 
-      {!canEdit && <span className="muted">Sign in as an authorized editor to log or edit lessons.</span>}
+      {!canEdit && <span className="muted m-tools">Sign in as an authorized editor to log or edit lessons.</span>}
       {savedMsg && <span className="q-hint ok">{savedMsg}</span>}
       {actionError && <span className="q-hint err">{actionError}</span>}
 
@@ -268,7 +268,7 @@ export default function LessonsLearnedManager({ canEdit }: { canEdit: boolean })
         </Card>
       )}
 
-      <div className="row">
+      <div className="row m-tools">
         <SearchBox id="ll-q" label="Search lessons" value={q} onChange={setQ} />
         <Seg label="Category" options={[{ value: 'all', label: 'All' }, ...LESSON_CATEGORIES.map((c) => ({ value: c as string, label: c as string }))]} value={cat} onChange={setCat} />
         <span style={{ marginLeft: 'auto' }}>

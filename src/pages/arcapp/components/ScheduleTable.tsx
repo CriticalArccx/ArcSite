@@ -41,7 +41,7 @@ export default function ScheduleTable({ state, rows, errorMsg, filter, selectedD
   const filtered = scheduleFilter(rows, filter)
   return (
     <div className="tbl-wrap">
-      <table className="tbl">
+      <table className="tbl tbl--rows">
         <caption className="dd-sr">Activities for the day</caption>
         <thead>
           <tr>
@@ -91,9 +91,9 @@ export default function ScheduleTable({ state, rows, errorMsg, filter, selectedD
               const sel = String(r.id) === String(selectedRowId)
               return (
                 <tr key={r.id} data-id={r.id} className={'click' + (sel ? ' sel' : '')} onClick={() => onRowClick(r)}>
-                  <td className="mono">{r.time}</td>
-                  <td>{r.place}</td>
-                  <td>
+                  <td className="mono" data-ph="lead">{r.time}</td>
+                  <td data-ph="line">{r.place}</td>
+                  <td data-ph="title">
                     {answeredIds.has(r.id) && <span className="ws-dot" title="Notes recorded" aria-label="Notes recorded" />}
                     <button
                       type="button"
@@ -107,11 +107,11 @@ export default function ScheduleTable({ state, rows, errorMsg, filter, selectedD
                       {r.activity || 'Activity'}
                     </button>
                   </td>
-                  <td>{r.asset && <span className="tag">{r.asset}</span>}</td>
-                  <td>{r.trade}</td>
-                  <td>{r.status ? <StatusBadge status={activityStatus(r.status)} label={r.status} size="compact" /> : <span className="muted">—</span>}</td>
-                  <td>{r.loto ? <b style={{ fontWeight: 600 }}>Yes</b> : <span className="muted">No</span>}</td>
-                  <td>{r.result && r.result !== '—' ? r.result : <span className="muted">—</span>}</td>
+                  <td data-ph="line">{r.asset && <span className="tag">{r.asset}</span>}</td>
+                  <td data-ph="line">{r.trade}</td>
+                  <td data-ph={r.status ? 'end' : 'hide'}>{r.status ? <StatusBadge status={activityStatus(r.status)} label={r.status} size="compact" /> : <span className="muted">—</span>}</td>
+                  <td data-ph={r.loto ? 'line' : 'hide'} data-ph-label="LOTO">{r.loto ? <b style={{ fontWeight: 600 }}>Yes</b> : <span className="muted">No</span>}</td>
+                  <td data-ph={r.result && r.result !== '—' ? 'line' : 'hide'} data-ph-label="Result">{r.result && r.result !== '—' ? r.result : <span className="muted">—</span>}</td>
                 </tr>
               )
             })}

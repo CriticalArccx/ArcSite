@@ -552,7 +552,7 @@ export default function NetaTrackerPanel() {
         ]}
       />
 
-      <div className="between">
+      <div className="between m-tools">
         <div className="row" style={{ flex: '1 1 320px' }}>
           <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
             <label htmlFor="ne-q" className="dd-sr">
