@@ -1,11 +1,12 @@
+import { useState } from 'react'
 import type { ProjectKey } from '../../../lib/project'
 import { useTheme } from '../../../arclab/theme'
 import { Icon } from '../../../arclab/ui'
 import ProjectCards from './ProjectCards'
+import { RequestAccessModal } from './RequestAccess'
 
 type Props = {
-  /** Which projects this person can actually reach — already filtered to their allowed_projects
-   * (or every project, for an unrestricted account). Always length > 1: useCurrentUser only shows
+  /** The sites this person is a member of (ARC-838: there's no "every site" access). Always length > 1: useCurrentUser only shows
    * this page at all when there's a real choice to make. */
   options: ProjectKey[]
   /** Pre-highlighted as "Last used" — CURRENT_PROJECT if it's one of `options`, else options[0]. */
@@ -24,6 +25,7 @@ export default function ProjectPickerPage({ options, defaultKey, onChoose, onSig
   const [theme, setTheme] = useTheme()
   const dark = theme === 'dark'
   const themeLabel = dark ? 'Switch to light mode' : 'Switch to dark mode'
+  const [requesting, setRequesting] = useState(false)
   return (
     <div style={{ minHeight: '100vh', background: 'var(--neutrals-lightmode-light-mode-Page)', color: 'var(--neutrals-lightmode-light-mode-Textprimary)', fontFamily: "'Roboto', sans-serif", display: 'flex', flexDirection: 'column' }}>
       <header className="app-header" style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '8px 24px', minHeight: 64 }}>
@@ -47,9 +49,15 @@ export default function ProjectPickerPage({ options, defaultKey, onChoose, onSig
           </p>
         </div>
         <ProjectCards options={options} currentKey={defaultKey} currentLabel="Last used" onChoose={onChoose} />
-        <button type="button" className="link-btn" style={{ alignSelf: 'flex-start' }} onClick={onSignOut}>
-          Sign out
-        </button>
+        <div className="row">
+          <button type="button" className="btn btn-outline" onClick={() => setRequesting(true)}>
+            Request access to another site
+          </button>
+          <button type="button" className="link-btn" onClick={onSignOut}>
+            Sign out
+          </button>
+        </div>
+        {requesting && <RequestAccessModal memberOf={options} defaultName="" onClose={() => setRequesting(false)} />}
       </main>
     </div>
   )

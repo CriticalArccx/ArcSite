@@ -40,16 +40,46 @@ export type CurrentUser = {
   lastName: string
   /** Display name — from arcapp_authorized_users if an admin set one, else Google's profile name, else the email. */
   name: string
-  /** From arcapp_authorized_users.role — 'admin' can edit Settings, 'editor' can't. Deliberately
-   * ArcSite's own concept, not shared with LaunchPad's STY4authorized_editors table (which has its
-   * own separate is_admin/role columns for a different purpose — edit rights on the CxAlloy-shared
-   * side of things). */
+  /** ARC-838: this person's role on the CURRENT site (arcapp_project_members.role). 'admin' can
+   * edit this site's Settings and manage who has access to it; 'editor' can't. Roles are per site,
+   * like LaunchPad: someone can be an admin on one site and an editor on another. */
   role: UserRole
-  /** From arcapp_authorized_users.allowed_projects — null means every project (PROJECTS in
-   * project.ts), a non-null array restricts this person to just those. Used by Topbar's project
-   * switcher to only list what this person can actually reach; the server-side half of this same
-   * restriction lives in RLS (arcapp_user_allowed_project() in supabase/policies.sql). */
-  allowedProjects: ProjectKey[] | null
+  /** The sites this person is a member of (never "all sites"). Topbar's switcher and the project
+   * picker list only these; RLS enforces the same thing (arcapp_user_allowed_project() in
+   * supabase/site-access.sql). */
+  allowedProjects: ProjectKey[]
+  /** Their role on each of those sites. */
+  siteRoles: Record<ProjectKey, UserRole>
+}
+
+/** ARC-838: signed in, but not a member of any site yet — AppShell shows RequestAccessPage. */
+export type NeedsAccess = { email: string; name: string }
+
+type Membership = { project_key: string; role: string }
+type AuthRow = { name: string; memberships: Membership[] }
+
+/** True when Supabase says the table isn't there (site-access.sql not applied yet). */
+function isMissingTable(err: { code?: string; message: string }): boolean {
+  return err.code === '42P01' || err.code === 'PGRST205' || /does not exist|schema cache|could not find the table/i.test(err.message)
+}
+
+/**
+ * This person's name and site memberships. Reads arcapp_project_members (ARC-838). Until
+ * site-access.sql has been applied it falls back to the old single-row arcapp_authorized_users
+ * model, turning "all projects" into every known site, so the app keeps working either way.
+ */
+async function loadAccess(email: string): Promise<AuthRow | null> {
+  const [members, person] = await Promise.all([
+    supabase.from('arcapp_project_members').select('project_key, role').eq('email', email),
+    supabase.from('arcapp_authorized_users').select('name, role, allowed_projects').ilike('email', email).limit(1).maybeSingle(),
+  ])
+  const p = person.data as { name: string | null; role: string | null; allowed_projects: string[] | null } | null
+  if (!members.error) return { name: p?.name ?? '', memberships: (members.data ?? []) as Membership[] }
+  if (!isMissingTable(members.error)) throw new Error(members.error.message)
+  if (person.error) throw new Error(person.error.message)
+  if (!p) return { name: '', memberships: [] }
+  const keys = Array.isArray(p.allowed_projects) ? p.allowed_projects : PROJECTS.map((x) => x.key)
+  return { name: p.name ?? '', memberships: keys.map((k) => ({ project_key: k, role: p.role ?? 'editor' })) }
 }
 
 function toRawUser(u: SupabaseUser | null): { id: string; email: string; firstName: string; lastName: string; googleName: string } | null {
@@ -91,16 +121,16 @@ function storedSessionUser(): SupabaseUser | null {
  * Replaces Retool's platform-provided `useCurrentUser`. Retool used to inject the signed-in
  * user's session automatically; here we use Supabase Auth directly.
  *
- * Sign-in is gated: after ANY successful auth (Google or the magic-link fallback), this checks
- * the signed-in email against `arcapp_authorized_users` and immediately signs back out anyone
- * not on that list, surfacing why via `authError`. See supabase/schema.sql for that table and
- * supabase/policies.sql for why its RLS only lets you read your own row.
+ * Sign-in is gated: after ANY successful auth (Google or the magic-link fallback), this reads the
+ * signed-in email's site memberships (arcapp_project_members, ARC-838). Someone on no site stays
+ * signed in but only gets `needsAccess` (RequestAccessPage), like LaunchPad's access request; they
+ * see the app once a site admin admits them. See supabase/site-access.sql.
  */
 /** What ProjectPickerPage needs to render — exposed by the hook whenever someone who's allowed
  * into more than one project hasn't yet confirmed one this session (see PROJECT_CONFIRMED_KEY). */
 export type ProjectChoice = { options: ProjectKey[]; defaultKey: ProjectKey }
 
-type PendingUser = { base: NonNullable<ReturnType<typeof toRawUser>>; row: { name: string | null; role: string | null }; rawAllowed: ProjectKey[] | null }
+type PendingUser = { base: NonNullable<ReturnType<typeof toRawUser>>; name: string; siteRoles: Record<ProjectKey, UserRole> }
 
 export function useCurrentUser(): {
   user: CurrentUser | null
@@ -110,6 +140,8 @@ export function useCurrentUser(): {
   /** Non-null exactly when ProjectPickerPage should be shown instead of either SignInPage or the
    * app shell — someone authorized for more than one project who hasn't picked one this session yet. */
   projectChoice: ProjectChoice | null
+  /** Non-null when the signed-in person isn't on any site yet (ARC-838). */
+  needsAccess: NeedsAccess | null
   /** Call with the chosen project key. Picking anything other than CURRENT_PROJECT reloads the
    * page (via setCurrentProject); picking CURRENT_PROJECT itself just continues into the app
    * shell without a reload. Either way, this session won't be asked again (see PROJECT_CONFIRMED_KEY) */
@@ -123,6 +155,7 @@ export function useCurrentUser(): {
   const [loading, setLoading] = useState(true)
   const [authError, setAuthError] = useState<string | null>(null)
   const [projectChoice, setProjectChoice] = useState<ProjectChoice | null>(null)
+  const [needsAccess, setNeedsAccess] = useState<NeedsAccess | null>(null)
   // Guards against the SIGNED_OUT event we trigger ourselves (below) re-entering this same check.
   const checking = useRef(false)
   const pendingRef = useRef<PendingUser | null>(null)
@@ -130,26 +163,29 @@ export function useCurrentUser(): {
   // Used by both the normal sign-in path and confirmProject (picking the already-current project
   // from ProjectPickerPage, which doesn't need a reload) — kept as one function so the two paths
   // can't drift apart on what "finishing" sign-in actually means.
-  const finish = useCallback(({ base, row, rawAllowed }: PendingUser) => {
+  const finish = useCallback(({ base, name, siteRoles }: PendingUser) => {
+    const allowed = Object.keys(siteRoles)
     // Signed in fine, but the project this browser last had selected (CURRENT_PROJECT, read from
     // localStorage at module load — see project.ts) isn't one this person can reach. Rather than
     // showing them someone else's project, switch them straight into one they can — setCurrentProject
     // reloads the page, so this request's `user`/`loading` state doesn't need settling; the reload
     // re-runs this whole check against the new project.
-    if (rawAllowed && !rawAllowed.includes(CURRENT_PROJECT)) {
-      setCurrentProject(rawAllowed[0])
+    if (!allowed.includes(CURRENT_PROJECT)) {
+      setCurrentProject(allowed[0])
       return
     }
     setAuthError(null)
     setProjectChoice(null)
+    setNeedsAccess(null)
     setUser({
       id: base.id,
       email: base.email,
       firstName: base.firstName,
       lastName: base.lastName,
-      name: row.name || base.googleName || `${base.firstName} ${base.lastName}`.trim() || base.email,
-      role: row.role === 'admin' ? 'admin' : 'editor',
-      allowedProjects: rawAllowed,
+      name: name || base.googleName || `${base.firstName} ${base.lastName}`.trim() || base.email,
+      role: siteRoles[CURRENT_PROJECT] ?? 'editor',
+      allowedProjects: allowed,
+      siteRoles,
     })
     setLoading(false)
   }, [])
@@ -162,6 +198,7 @@ export function useCurrentUser(): {
       if (!base) {
         if (!cancelled) setUser(null)
         if (!cancelled) setProjectChoice(null)
+        if (!cancelled) setNeedsAccess(null)
         if (!cancelled) setLoading(false)
         return
       }
@@ -169,53 +206,45 @@ export function useCurrentUser(): {
       checking.current = true
       try {
         const email = base.email.toLowerCase().trim()
-        // ARC-756: projects added in ArcSite load alongside, so allowed_projects can name them.
-        const [res] = await Promise.all([
-          supabase.from('arcapp_authorized_users').select('name, role, allowed_projects').ilike('email', email).limit(1).maybeSingle(),
-          loadProjectRegistry(),
-        ])
+        // ARC-756: projects added in ArcSite load alongside, so memberships can name them.
+        const [res] = await Promise.allSettled([loadAccess(email), loadProjectRegistry()])
         if (cancelled) return
         // ARC-716: offline, use the last answer this device got for this person.
-        type AuthRow = { name: string | null; role: string | null; allowed_projects: string[] | null }
-        const authKey = `auth-row:${email}`
-        let found = res.data as AuthRow | null
-        if (res.error) {
-          const kept = isNetworkError(new Error(res.error.message)) ? readCache<AuthRow>(authKey) : null
-          if (!kept) throw new Error(res.error.message)
+        const authKey = `site-access:${email}`
+        let found: AuthRow
+        if (res.status === 'rejected') {
+          const err = res.reason instanceof Error ? res.reason : new Error(String(res.reason))
+          const kept = isNetworkError(err) ? readCache<AuthRow>(authKey) : null
+          if (!kept) throw err
           found = kept.value
-        } else if (found) {
+        } else {
+          found = res.value ?? { name: '', memberships: [] }
           writeCache(authKey, found)
         }
-        if (!found) {
-          setAuthError(`${base.email} isn't authorized for ArcSite yet. Contact an administrator to be added.`)
+        const siteRoles: Record<ProjectKey, UserRole> = {}
+        for (const m of found.memberships) if (isProjectKey(m.project_key)) siteRoles[m.project_key] = m.role === 'admin' ? 'admin' : 'editor'
+        const choices = PROJECTS.map((p) => p.key).filter((k) => k in siteRoles)
+
+        // ARC-838: not on any site yet. Stay signed in and ask for access, like LaunchPad.
+        if (choices.length === 0) {
+          setAuthError(null)
           setUser(null)
+          setProjectChoice(null)
+          setNeedsAccess({ email: base.email, name: found.name || base.googleName })
           setLoading(false)
-          await supabase.auth.signOut()
-          return
-        }
-        const row = found
-        const rawAllowed = Array.isArray(row.allowed_projects) ? row.allowed_projects.filter(isProjectKey) : null
-        // Empty array (every entry pruned, or an admin genuinely assigned zero projects) means
-        // "authorized for ArcSite but not let into any site" — a real state, not a bug, so it gets
-        // its own clear message rather than silently falling back to "all projects".
-        if (rawAllowed && rawAllowed.length === 0) {
-          setAuthError(`${base.email} is authorized for ArcSite but isn't assigned to any project yet. Contact an administrator.`)
-          setUser(null)
-          setLoading(false)
-          await supabase.auth.signOut()
           return
         }
 
-        const choices: ProjectKey[] = rawAllowed ?? PROJECTS.map((p) => p.key)
         if (choices.length > 1 && !hasConfirmedProjectThisSession()) {
           setAuthError(null)
-          pendingRef.current = { base, row, rawAllowed }
+          setNeedsAccess(null)
+          pendingRef.current = { base, name: found.name, siteRoles }
           setProjectChoice({ options: choices, defaultKey: choices.includes(CURRENT_PROJECT) ? CURRENT_PROJECT : choices[0] })
           setLoading(false)
           return
         }
 
-        finish({ base, row, rawAllowed })
+        finish({ base, name: found.name, siteRoles })
       } catch (err) {
         if (cancelled) return
         setAuthError('Could not verify authorization: ' + (err instanceof Error ? err.message : String(err)))
@@ -287,10 +316,11 @@ export function useCurrentUser(): {
     } catch {
       // Private browsing etc. — harmless if this doesn't persist.
     }
+    setNeedsAccess(null)
     await supabase.auth.signOut()
   }, [])
 
   const clearAuthError = useCallback(() => setAuthError(null), [])
 
-  return { user, loading, authError, projectChoice, confirmProject, signInWithGoogle, signInWithEmail, signOut, clearAuthError }
+  return { user, loading, authError, projectChoice, needsAccess, confirmProject, signInWithGoogle, signInWithEmail, signOut, clearAuthError }
 }

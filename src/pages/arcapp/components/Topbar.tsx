@@ -10,18 +10,18 @@ type TopbarProps = {
   userEmail: string | null
   userInitials: string
   userRole: string | null
-  /** null = every project; otherwise only these (writes are restricted the same way by RLS). */
-  allowedProjects: ProjectKey[] | null
+  /** The sites this person is a member of (writes are restricted the same way by RLS). */
+  allowedProjects: ProjectKey[]
   theme: Theme
   onToggleTheme: () => void
   onSignOut: () => void
 }
 
 /** Project button in the header: shows the current project and switches between allowed ones. */
-function ProjectButton({ allowedProjects }: { allowedProjects: ProjectKey[] | null }) {
+function ProjectButton({ allowedProjects }: { allowedProjects: ProjectKey[] }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  const options = allowedProjects === null ? PROJECTS : PROJECTS.filter((p) => allowedProjects.includes(p.key))
+  const options = PROJECTS.filter((p) => allowedProjects.includes(p.key))
   const siteName = projectSiteName(CURRENT_PROJECT)
 
   useEffect(() => {

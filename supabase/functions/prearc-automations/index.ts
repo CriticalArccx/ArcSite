@@ -67,36 +67,36 @@ type Ctx = {
   /** lower-cased email → name, and lower-cased name → email, for ArcSite authorized users */
   usersByEmail: Map<string, string>
   usersByName: Map<string, string>
-  /** lower-cased email → that user's allowed_projects (null = every project) */
-  usersAccess: Map<string, string[] | null>
+  /** lower-cased emails already members of this project (arcapp_project_members, ARC-838) */
+  members: Set<string>
   internalDomains: string[]
 }
 
 async function loadCtx(admin: SupabaseClient, projectKey: string, runBy: string, appUrl: string): Promise<Ctx> {
-  const [st, tk, en, rn, us] = await Promise.all([
+  const [st, tk, en, rn, us, mb] = await Promise.all([
     admin.from('arcapp_prearc_state').select('state_key, value').eq('project_key', projectKey),
     admin.from('arcapp_prearc_tasks').select('task_id, status, assignee, auto_off, proof_required, proof_type, proof_label').eq('project_key', projectKey),
     admin.from('arcapp_prearc_entries').select('id, task_id, kind, body, link, code, author, created_at').eq('project_key', projectKey).order('created_at'),
     admin.from('arcapp_prearc_runs').select('id, task_id, rule, service, outcome, summary, recipients, detail, run_by, created_at').eq('project_key', projectKey).order('created_at', { ascending: false }).limit(300),
-    admin.from('arcapp_authorized_users').select('email, name, allowed_projects'),
+    admin.from('arcapp_authorized_users').select('email, name'),
+    admin.from('arcapp_project_members').select('email').eq('project_key', projectKey),
   ])
-  const err = st.error || tk.error || en.error || rn.error || us.error
+  const err = st.error || tk.error || en.error || rn.error || us.error || mb.error
   if (err) throw new Error(err.message)
   const s = rowsToState((st.data ?? []) as StateRow[], (tk.data ?? []) as TaskRow[], (en.data ?? []) as EntryRow[], (rn.data ?? []) as RunRow[])
   const usersByEmail = new Map<string, string>()
   const usersByName = new Map<string, string>()
-  const usersAccess = new Map<string, string[] | null>()
-  ;((us.data ?? []) as Array<{ email: string; name: string | null; allowed_projects: string[] | null }>).forEach((u) => {
+  const members = new Set(((mb.data ?? []) as Array<{ email: string }>).map((m) => m.email.toLowerCase()))
+  ;((us.data ?? []) as Array<{ email: string; name: string | null }>).forEach((u) => {
     if (!u.email) return
     usersByEmail.set(u.email.toLowerCase(), u.name || u.email)
-    usersAccess.set(u.email.toLowerCase(), Array.isArray(u.allowed_projects) ? u.allowed_projects : null)
     if (u.name) usersByName.set(u.name.toLowerCase(), u.email)
   })
   const internalDomains = (Deno.env.get('PREARC_INTERNAL_DOMAINS') || 'criticalarccx.com')
     .split(',')
     .map((x) => x.trim().toLowerCase())
     .filter(Boolean)
-  return { admin, projectKey, runBy, appUrl, s, m: buildModel(s), usersByEmail, usersByName, usersAccess, internalDomains }
+  return { admin, projectKey, runBy, appUrl, s, m: buildModel(s), usersByEmail, usersByName, members, internalDomains }
 }
 
 /** Resolves people to email addresses. Internal people must be ArcSite users or on an allowed
@@ -122,12 +122,12 @@ function resolve(ctx: Ctx, people: Member[], allowExternal = false): { emails: s
 type AccessResult = { added: string[]; extended: string[]; already: string[]; refused: string[] }
 
 /**
- * Makes sure each person can sign in to ArcSite and open this project:
- *  - not on the ArcSite roster yet: added as an editor for this project only, but only when the
- *    address is on an internal domain (PREARC_INTERNAL_DOMAINS), so naming an outside address
- *    on the Pre-Arc screen never lets that person in;
- *  - on the roster but limited to other projects: this project is added to their list;
- *  - on the roster for every project, or already for this one: left alone.
+ * Makes sure each person can open this project (ARC-838: one arcapp_project_members row per site):
+ *  - already a member of this project: left alone;
+ *  - an ArcSite user on other sites: added to this one as an editor;
+ *  - new to ArcSite: added as an editor of this project, but only when the address is on an
+ *    internal domain (PREARC_INTERNAL_DOMAINS), so naming an outside address on the Pre-Arc screen
+ *    never lets that person in.
  * Never changes anyone's role and never removes access.
  */
 async function grantAccess(ctx: Ctx, people: Member[]): Promise<AccessResult> {
@@ -143,36 +143,31 @@ async function grantAccess(ctx: Ctx, people: Member[]): Promise<AccessResult> {
     }
     if (seen.has(lower)) continue
     seen.add(lower)
-    if (ctx.usersAccess.has(lower)) {
-      const allowed = ctx.usersAccess.get(lower) ?? null
-      if (allowed === null || allowed.indexOf(ctx.projectKey) >= 0) {
-        out.already.push(lower)
-        continue
-      }
-      const next = allowed.concat([ctx.projectKey])
-      const { error } = await ctx.admin.from('arcapp_authorized_users').update({ allowed_projects: next }).ilike('email', lower)
-      if (error) out.refused.push(`${lower} (${error.message})`)
-      else {
-        ctx.usersAccess.set(lower, next)
-        out.extended.push(lower)
-      }
+    if (ctx.members.has(lower)) {
+      out.already.push(lower)
       continue
     }
-    if (!ctx.internalDomains.some((d) => lower.endsWith('@' + d))) {
-      out.refused.push(`${lower} (not a ${ctx.internalDomains.join(' / ')} address; an ArcSite admin can add them in Settings)`)
+    const known = ctx.usersByEmail.has(lower)
+    if (!known && !ctx.internalDomains.some((d) => lower.endsWith('@' + d))) {
+      out.refused.push(`${lower} (not a ${ctx.internalDomains.join(' / ')} address; an admin of this site can invite them in Settings → Access)`)
       continue
     }
-    const name = p.name.trim() && p.name.trim().toLowerCase() !== lower ? p.name.trim() : ''
     const { error } = await ctx.admin
-      .from('arcapp_authorized_users')
-      .insert({ email: lower, name, role: 'editor', allowed_projects: [ctx.projectKey], added_by: `Pre-Arc (${ctx.runBy})` })
-    if (error) out.refused.push(`${lower} (${error.message})`)
-    else {
-      ctx.usersAccess.set(lower, [ctx.projectKey])
+      .from('arcapp_project_members')
+      .insert({ email: lower, project_key: ctx.projectKey, role: 'editor', added_by: `Pre-Arc (${ctx.runBy})` })
+    if (error) {
+      out.refused.push(`${lower} (${error.message})`)
+      continue
+    }
+    ctx.members.add(lower)
+    const name = p.name.trim() && p.name.trim().toLowerCase() !== lower ? p.name.trim() : ''
+    if (!known) {
+      // The membership trigger created their person record; give it the name from Pre-Arc.
+      if (name) await ctx.admin.from('arcapp_authorized_users').update({ name }).ilike('email', lower)
       ctx.usersByEmail.set(lower, name || lower)
       if (name) ctx.usersByName.set(name.toLowerCase(), lower)
       out.added.push(lower)
-    }
+    } else out.extended.push(lower)
   }
   return out
 }

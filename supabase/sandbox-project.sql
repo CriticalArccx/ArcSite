@@ -13,7 +13,9 @@
 --   3. npx supabase functions deploy sandbox-script --no-verify-jwt
 --   4. In ArcSite, open SANDBOX → Settings → Sample data → Reset, to load the sample data.
 --
--- Anyone whose allowed_projects is "all projects" (NULL) sees SANDBOX straight away; everyone
+-- ARC-838: access is now per site (arcapp_project_members, site-access.sql). People are added to
+-- SANDBOX from Settings → Access on SANDBOX, or by requesting it. Before that change: anyone whose
+-- allowed_projects was "all projects" (NULL) saw SANDBOX straight away; everyone
 -- else needs it added under Settings → People.
 -- ---------------------------------------------------------------------------
 

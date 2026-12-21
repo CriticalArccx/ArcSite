@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import type { ShellContext } from '../ShellContext'
 import { PROJECTS, CURRENT_PROJECT, canCreateProjects, setCurrentProject, type ProjectKey } from '../../../lib/project'
 import { Icon, PageBand } from '../../../arclab/ui'
 import ProjectCards from '../components/ProjectCards'
+import { RequestAccessModal } from '../components/RequestAccess'
 
 /**
  * In-app "Switch project" (nav rail), the same cards as the post-sign-in project picker. Picking a
@@ -12,7 +14,8 @@ import ProjectCards from '../components/ProjectCards'
 export default function ProjectsPage() {
   const ctx = useOutletContext<ShellContext>()
   const navigate = useNavigate()
-  const options: ProjectKey[] = ctx.allowedProjects === null ? PROJECTS.map((p) => p.key) : ctx.allowedProjects
+  const options: ProjectKey[] = ctx.allowedProjects
+  const [requesting, setRequesting] = useState(false)
   // ARC-756: only the project creator adds projects and sets up the ones added in ArcSite.
   const creator = canCreateProjects(ctx.userEmail)
   const added = PROJECTS.filter((p) => !p.builtIn)
@@ -30,12 +33,17 @@ export default function ProjectsPage() {
         title="Choose a project"
         desc="To-Dos, teams, submittals, settings and workflows are kept separately per project. Modules a project isn’t wired for are hidden."
         actions={
-          creator ? (
-            <button type="button" className="btn btn-primary" onClick={() => navigate('/projects/new')}>
-              <Icon name="plus" size={16} />
-              New project
+          <div className="row">
+            <button type="button" className="btn btn-outline" onClick={() => setRequesting(true)}>
+              Request access to another site
             </button>
-          ) : undefined
+            {creator && (
+              <button type="button" className="btn btn-primary" onClick={() => navigate('/projects/new')}>
+                <Icon name="plus" size={16} />
+                New project
+              </button>
+            )}
+          </div>
         }
       />
       {options.length === 0 ? (
@@ -43,6 +51,7 @@ export default function ProjectsPage() {
       ) : (
         <ProjectCards options={options} currentKey={CURRENT_PROJECT} currentLabel="Current" onChoose={choose} />
       )}
+      {requesting && <RequestAccessModal memberOf={options} defaultName={ctx.userName} onClose={() => setRequesting(false)} />}
       {creator && added.length > 0 && (
         <div className="stack-s">
           <span className="flabel">Added in ArcSite</span>

@@ -22,6 +22,7 @@ import { useTheme, themeClass } from '../../arclab/theme'
 import ActivityDrawer from './components/ActivityDrawer'
 import SignInPage from './components/SignInPage'
 import ProjectPickerPage from './components/ProjectPickerPage'
+import RequestAccessPage from './components/RequestAccess'
 import { useOpenItemsData } from './components/OpenItemsTodoPanel'
 import type { SealPayloadRow } from './components/TamperSealSection'
 import type { RtftPayload } from './components/RtftSection'
@@ -35,7 +36,7 @@ import type { RtftPayload } from './components/RtftSection'
  * footer) and the Activity Drawer, which can be opened from more than one page.
  */
 export default function AppShell() {
-  const { user, loading: userLoading, authError, projectChoice, confirmProject, signInWithGoogle, signInWithEmail, signOut, clearAuthError } = useCurrentUser()
+  const { user, loading: userLoading, authError, projectChoice, needsAccess, confirmProject, signInWithGoogle, signInWithEmail, signOut, clearAuthError } = useCurrentUser()
   const location = useLocation()
   // Light or dark (matte) theme, per browser — see src/arclab/theme.ts.
   const [theme, setTheme] = useTheme()
@@ -149,8 +150,8 @@ export default function AppShell() {
   // user — see the `!user` gate near the bottom of this component — so `canEdit` no longer needs
   // its own separate authorization check the way it did when the app was browsable while signed
   // out. It's just "is anyone signed in at all" now (admin or editor); `isAdmin` is the narrower
-  // gate Settings actually uses. Deliberately ArcSite's own role (arcapp_authorized_users.role),
-  // not LaunchPad's shared STY4authorized_editors — see src/lib/useCurrentUser.ts.
+  // gate Settings actually uses: ARC-838, admin of THIS site (arcapp_project_members.role), not
+  // LaunchPad's shared STY4authorized_editors — see src/lib/useCurrentUser.ts.
   const canEdit = !!user
   const isAdmin = user?.role === 'admin'
   const canManageWorkflows = canEdit
@@ -486,7 +487,8 @@ export default function AppShell() {
     onSaveSetting: saveSetting,
     onSaveDefaultAssignee: saveDefaultAssignee,
     openItems,
-    allowedProjects: user?.allowedProjects ?? null,
+    allowedProjects: user?.allowedProjects ?? [],
+    userName: user?.name ?? '',
     userEmail: user?.email ?? '',
   }
 
@@ -496,6 +498,13 @@ export default function AppShell() {
   // above are themselves gated on `!!user`, no data request goes out before this point either.
   if (!user) {
     const rootCls = `as-root ${themeClass(theme)}`
+    if (needsAccess) {
+      return (
+        <div className={rootCls}>
+          <RequestAccessPage email={needsAccess.email} name={needsAccess.name} onSignOut={() => void signOut()} onRecheck={() => window.location.reload()} />
+        </div>
+      )
+    }
     if (projectChoice) {
       return (
         <div className={rootCls}>
